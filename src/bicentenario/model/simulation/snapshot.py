@@ -29,6 +29,7 @@ from types import MappingProxyType
 from typing import Protocol
 
 from bicentenario.errors import InputValidationError, InvalidStateError
+from bicentenario.model.ordering import natural_key
 from bicentenario.model.simulation.rules import utilization_pct
 
 __all__ = [
@@ -400,4 +401,4 @@ class SimulationHistory:
             for pipe_id, pct in index[position].items():
                 if pct > maxima.get(pipe_id, -1.0):
                     maxima[pipe_id] = pct
-        return sorted(maxima.items(), key=lambda item: (-item[1], item[0]))
+        return sorted(maxima.items(), key=lambda item: (-item[1], natural_key(item[0])))

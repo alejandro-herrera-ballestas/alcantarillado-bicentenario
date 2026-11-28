@@ -11,10 +11,11 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Sequence
-from typing import Protocol
+from typing import Protocol, cast
 
 from bicentenario.errors import InputValidationError, InvalidStateError
-from bicentenario.io.records import natural_key
+from bicentenario.model.graph.directed_graph import DirectedGraph
+from bicentenario.model.ordering import natural_key
 from bicentenario.model.simulation.rational_method import compute_inflows
 from bicentenario.model.simulation.rules import (
     REFERENCE_VELOCITY_M_S,
@@ -151,11 +152,14 @@ class Simulator:
         velocity_m_s: float = REFERENCE_VELOCITY_M_S,
         queue_factory: Callable[[], QueueLike] | None = None,
         history_factory: Callable[[], SimulationHistory] | None = None,
+        graph: DirectedGraph | None = None,
     ) -> None:
         """Valida los datos y precalcula topología, tránsitos y capacidades.
 
         ``queue_factory`` y ``history_factory`` permiten sustituir la ``Queue``
         y el historial de Persona A (útil mientras no estén implementados).
+        ``graph`` permite reutilizar un ``DirectedGraph`` ya construido; si se
+        omite, se construye uno con los registros del dataset.
         """
         self._velocity = _positive(velocity_m_s, "La velocidad de referencia")
         self._step_min = _positive(params.step_min, "El paso de simulación")
@@ -181,13 +185,13 @@ class Simulator:
 
         self._pipes = pipes
         self._sources = frozenset(str(source) for source in dataset.sources)
-        self._sinks = frozenset(str(sink) for sink in dataset.sinks)
+        sink_ids = frozenset(str(sink) for sink in dataset.sinks)
         self._basins = tuple(dataset.basins)
         self._scenarios = tuple(dataset.scenarios)
 
         nodes = {str(pipe.from_node) for pipe in pipes}
         nodes |= {str(pipe.to_node) for pipe in pipes}
-        nodes |= self._sources | self._sinks
+        nodes |= self._sources | sink_ids
         nodes |= {
             str(basin.node).strip()
             for basin in dataset.basins
@@ -195,12 +199,31 @@ class Simulator:
         }
         self._nodes = sorted(nodes, key=natural_key)
 
-        outgoing: dict[str, list[PipeLike]] = {}
-        for pipe in pipes:
-            outgoing.setdefault(str(pipe.from_node), []).append(pipe)
-        self._outgoing = {node: tuple(items) for node, items in outgoing.items()}
+        # RF02: la topología sale del DirectedGraph de Persona A.
+        self._graph = graph if graph is not None else self._build_graph(pipes, sink_ids)
+        if graph is not None:
+            missing = [pipe.id for pipe in pipes if not graph.has_pipe(pipe.id)]
+            if missing:
+                raise InputValidationError(
+                    "El grafo no contiene las tuberías del dataset: "
+                    + ", ".join(str(item) for item in missing)
+                    + "."
+                )
+        self._sinks = frozenset(self._graph.sinks())
+
+        dataset_ids = {pipe.id for pipe in pipes}
+        outgoing: dict[str, tuple[PipeLike, ...]] = {}
+        for node in self._nodes:
+            outlets = tuple(
+                cast(PipeLike, pipe)
+                for pipe in self._graph.out_pipes(node)
+                if pipe.id in dataset_ids
+            )
+            if outlets:
+                outgoing[node] = outlets
+        self._outgoing = outgoing
         self._capacities = {
-            node: tuple(pipe.qmax for pipe in items) for node, items in self._outgoing.items()
+            node: tuple(pipe.qmax for pipe in items) for node, items in outgoing.items()
         }
 
         # S9: t_i = max(1, ceil(L / (V · 60 · Δt)))
@@ -211,6 +234,28 @@ class Simulator:
 
         self._queue_factory = queue_factory or _default_queue_factory
         self._history_factory = history_factory or SimulationHistory
+
+    @property
+    def graph(self) -> DirectedGraph:
+        """Grafo de Persona A usado para el enrutamiento (RF02)."""
+        return self._graph
+
+    def _build_graph(
+        self,
+        pipes: Sequence[PipeLike],
+        sink_ids: frozenset[str],
+    ) -> DirectedGraph:
+        """Crea el grafo conservando los registros originales del dataset."""
+        graph = DirectedGraph()
+        for node in self._nodes:
+            graph.add_node(node)
+        for source in self._sources:
+            graph.add_source(source)
+        for sink in sink_ids:
+            graph.add_sink(sink)
+        for pipe in pipes:
+            graph.add_pipe(pipe)  # type: ignore[arg-type]
+        return graph
 
     def run(self, scenario: str | ScenarioLike) -> SimulationHistory:
         """Devuelve ``n_steps + 1`` snapshots (el 0 es la condición inicial)."""
@@ -355,6 +400,7 @@ def simulate(
     velocity_m_s: float = REFERENCE_VELOCITY_M_S,
     queue_factory: Callable[[], QueueLike] | None = None,
     history_factory: Callable[[], SimulationHistory] | None = None,
+    graph: DirectedGraph | None = None,
 ) -> SimulationHistory:
     """Atajo: ``Simulator(dataset, params).run(scenario)``."""
     return Simulator(
@@ -363,4 +409,5 @@ def simulate(
         velocity_m_s=velocity_m_s,
         queue_factory=queue_factory,
         history_factory=history_factory,
+        graph=graph,
     ).run(scenario)
