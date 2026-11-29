@@ -1,7 +1,6 @@
 """
 
-implementacion de los supuestos en datos basicos (sin estructuras, debe actualizarse luego de los
-cambios de ismael)
+implementacion de los supuestos en datos basicos (ya con los cambios de unidades y redondeos necesarios).
 
 Supuestos citados:
     S4    Tiempo discreto: el paso de simulación es ``step_min`` minutos.
