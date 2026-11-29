@@ -1,6 +1,6 @@
 """Ventana principal .
 La ventana no contiene logica de simulación: pide datos a ``AppController`` y
-reproduce el historial con ``PlaybackController``. Todo lo que puede fallar por
+reproduce el historial con ``PlaybackController``. Todo lo que pueede fallar por
 una acción del usuario pasa por ``_safe``, que muestra el mensaje en un cuadro
 de diálogo en vez de cerrar la aplicación con un traceback.
 """
@@ -19,6 +19,7 @@ from bicentenario.errors import BicentenarioError, InputValidationError, Invalid
 from bicentenario.io.records import Severity
 from bicentenario.io.validators import validate_simulation_params
 from bicentenario.view.color_scale import classify, utilization_color
+from bicentenario.view.compare_dialog import CompareDialog
 from bicentenario.view.graph_canvas import GraphCanvas
 from bicentenario.view.panels.controls import ControlsPanel
 from bicentenario.view.panels.critical_table import CriticalTable
@@ -36,7 +37,7 @@ class MainWindow:
         self.root = root
         root.title("Red de alcantarillado – Ciudad Bicentenario" + ("  [DEMO]" if DEMO_MODE else ""))
         root.geometry("1280x800")
-        root.minsize(1000, 680)
+        root.minsize(1100, 680)
         root.report_callback_exception = self._on_unexpected_error
 
         self.app = AppController()
@@ -46,6 +47,7 @@ class MainWindow:
         self._frame: dict[str, float] | None = None
         self._step_min = 1.0
         self._scenario_label = ""
+        self._compare_dialog: CompareDialog | None = None
 
         self._build()
         root.protocol("WM_DELETE_WINDOW", self._on_close)
@@ -55,7 +57,6 @@ class MainWindow:
         else:
             self._status("Abra el archivo de datos del docente para comenzar.")
 
-    # ============================================================== construcción
     def _build(self) -> None:
         root = self.root
         root.columnconfigure(0, weight=1)
@@ -70,6 +71,12 @@ class MainWindow:
         self.report_btn = ttk.Button(top, text="Ver avisos de los datos",
                                      command=lambda: self._safe(self._show_report_dialog))
         self.report_btn.pack(side="left", padx=(6, 0))
+        self.export_btn = ttk.Button(top, text="Exportar reporte…",
+                                     command=lambda: self._safe(self._export_report))
+        self.export_btn.pack(side="left", padx=(6, 0))
+        self.compare_btn = ttk.Button(top, text="Comparar escenarios…",
+                                      command=lambda: self._safe(self._open_compare))
+        self.compare_btn.pack(side="left", padx=(6, 0))
         self.search_var = tk.StringVar()
         ttk.Button(top, text="Buscar", command=lambda: self._safe(self._search_pipe)).pack(side="right")
         search_entry = ttk.Entry(top, textvariable=self.search_var, width=10)
@@ -115,7 +122,6 @@ class MainWindow:
         ttk.Label(root, textvariable=self.status_var, anchor="w", relief="sunken",
                   padding=(6, 2)).grid(row=3, column=0, sticky="ew", pady=(6, 0))
 
-    # =================================================================== datos
     def _open_excel(self) -> None:
         path = filedialog.askopenfilename(
             parent=self.root, title="Abrir DataSetBicentenario.xlsx",
@@ -129,6 +135,7 @@ class MainWindow:
             self._load(path)
 
     def _load(self, path) -> None:
+        self._close_compare()
         self.playback.clear()
         self._history, self._frame = None, None
         self.graph.select_pipe(None)
@@ -171,7 +178,6 @@ class MainWindow:
         show = messagebox.showerror if report.has_errors else messagebox.showinfo
         show("Revisión de los datos", f"{report.summary()}\n\n{text}", parent=self.root)
 
-    # ============================================================== simulación
     def _start(self) -> None:
         if not self.app.loaded:
             raise InvalidStateError("Primero cargue los datos (botón «Abrir Excel…»).")
@@ -180,7 +186,6 @@ class MainWindow:
             raise InputValidationError("Seleccione un escenario de lluvia.")
         params = validate_simulation_params(*self.controls.get_params_text())
 
-        # ⚠ AQUÍ se conectará la simulación real .
         history = self.app.run_simulation(scenario_id, params)
 
         self._history = history
@@ -189,6 +194,7 @@ class MainWindow:
         self.playback.load(history)
         self.controls.set_range(self.playback.last_step)
         self.playback.start()
+        self._refresh_actions()
 
     def _on_frame(self, step: int, frame) -> None:
         """Se llama en cada instante mostrado (avance, salto o reinicio)."""
@@ -204,6 +210,7 @@ class MainWindow:
 
     def _on_state(self, state: PlaybackState) -> None:
         self.controls.apply_state(self.app.loaded, state)
+        self._refresh_actions()
         messages = {
             PlaybackState.RUNNING: "Simulación en curso…",
             PlaybackState.PAUSED: "Simulación en pausa. Puede consultar instantes anteriores.",
@@ -225,7 +232,43 @@ class MainWindow:
             lines += ["", DEMO_NOTICE]
         self.summary.set_text("\n".join(lines))
 
-    # ================================================================= tubería
+    def _refresh_actions(self) -> None:
+        """Habilita «Exportar» solo con una simulación hecha y «Comparar» solo con datos cargados."""
+        self.export_btn.state(["!disabled"] if self.app.last_run is not None else ["disabled"])
+        self.compare_btn.state(["!disabled"] if self.app.loaded else ["disabled"])
+
+    def _export_report(self) -> None:
+        if self.app.last_run is None:
+            raise InvalidStateError("Primero ejecute una simulación (botón «Iniciar») para exportar el reporte.")
+        folder = filedialog.askdirectory(parent=self.root, title="Carpeta donde guardar el reporte")
+        if not folder:
+            return
+        out_dir, files = self.app.export_report(folder)
+        names = "\n".join(f"  • {path.name}" for path in files)
+        messagebox.showinfo("Reporte generado", f"Se guardó en:\n{out_dir}\n\nArchivos:\n{names}",
+                            parent=self.root)
+        self._status(f"Reporte guardado en {out_dir}")
+
+    def _open_compare(self) -> None:
+        if not self.app.loaded:
+            raise InvalidStateError("Primero cargue los datos (botón «Abrir Excel…»).")
+        if self._compare_dialog is not None:          # ya está abierta: solo traerla al frente
+            self._compare_dialog.lift()
+            return
+        params = validate_simulation_params(*self.controls.get_params_text())
+        params_text = f"Duración: {params.duration_min:g} min · Intervalo: {params.step_min:g} min"
+        self._compare_dialog = CompareDialog(
+            self.root, self.app.scenario_choices(), params_text,
+            on_compare=lambda a, b: self.app.compare_scenarios(a, b, params),
+            on_close=self._compare_closed)
+
+    def _compare_closed(self) -> None:
+        self._compare_dialog = None
+
+    def _close_compare(self) -> None:
+        if self._compare_dialog is not None:
+            self._compare_dialog.close()
+
     def _pipe_clicked(self, pipe_id: str | None) -> None:
         self._refresh_pipe_info()
 
@@ -250,12 +293,11 @@ class MainWindow:
             time_text = f"t = {self.playback.step * self._step_min:g} min"
         self.pipe_info.show(pipe, time_text=time_text, pct=pct)
 
-    # ================================================================= soporte
     def _status(self, text: str) -> None:
         self.status_var.set(text)
 
     def _safe(self, func, *args) -> None:
-        """Ejecuta una acción del usuario; los errores controlados salen en un dialogo."""
+        """Ejecuta una acción del usuario,los errores controlados salen en un dialogo."""
         try:
             func(*args)
         except BicentenarioError as exc:

@@ -1,0 +1,118 @@
+"""Ventana para comparar dos escenarios de lluvia (RF11).
+
+Muestra, tubería por tubería, la utilización máxima de cada escenario y la
+diferencia en puntos porcentuales (positivo = el escenario B exige más a la tubería).
+La ventana no simula nada: llama a ``on_compare(id_a, id_b)`` (que viene del
+controlador) y dibuja el resultado.
+"""
+
+from __future__ import annotations
+
+import tkinter as tk
+from tkinter import messagebox, ttk
+from typing import Callable
+
+from bicentenario.errors import BicentenarioError
+from bicentenario.view.color_scale import LEVELS, classify
+
+
+class CompareDialog(tk.Toplevel):
+    def __init__(self, parent, scenarios: list[tuple[str, str]], params_text: str,
+                 on_compare: Callable[[str, str], object], on_close: Callable[[], None] | None = None):
+        super().__init__(parent)
+        self._ids = [sid for sid, _ in scenarios]
+        self._on_compare = on_compare
+        self._on_close = on_close
+        self.title("Comparar escenarios")
+        self.geometry("760x560")
+        self.minsize(640, 420)
+        self.transient(parent)
+        self.protocol("WM_DELETE_WINDOW", self.close)
+        self.columnconfigure(0, weight=1)
+        self.rowconfigure(2, weight=1)
+
+        texts = [text for _, text in scenarios]
+        self.var_a = tk.StringVar()
+        self.var_b = tk.StringVar()
+        if texts:                                       # por defecto: el 2.º contra el último
+            self.var_a.set(texts[1] if len(texts) > 1 else texts[0])
+            self.var_b.set(texts[-1])
+
+        # elección de escenarios
+        top = ttk.Frame(self, padding=(10, 10, 10, 4))
+        top.grid(row=0, column=0, sticky="ew")
+        top.columnconfigure(1, weight=1)
+        ttk.Label(top, text="Escenario A:").grid(row=0, column=0, sticky="w")
+        self.box_a = ttk.Combobox(top, textvariable=self.var_a, values=texts, state="readonly", width=40)
+        self.box_a.grid(row=0, column=1, sticky="ew", padx=6, pady=2)
+        ttk.Label(top, text="Escenario B:").grid(row=1, column=0, sticky="w")
+        self.box_b = ttk.Combobox(top, textvariable=self.var_b, values=texts, state="readonly", width=40)
+        self.box_b.grid(row=1, column=1, sticky="ew", padx=6, pady=2)
+        self.compare_btn = ttk.Button(top, text="Comparar", command=self._compare)
+        self.compare_btn.grid(row=0, column=2, rowspan=2, padx=(6, 0), sticky="ns")
+        ttk.Label(top, text=f"{params_text}  (tomados de la ventana principal al abrir esta ventana)",
+                  foreground="#555555").grid(
+            row=2, column=0, columnspan=3, sticky="w", pady=(4, 0))
+
+        # resumen
+        self.summary_var = tk.StringVar(value="Elija dos escenarios distintos y pulse «Comparar».")
+        ttk.Label(self, textvariable=self.summary_var, wraplength=720, justify="left",
+                  padding=(10, 4)).grid(row=1, column=0, sticky="ew")
+
+        # tabla
+        middle = ttk.Frame(self, padding=(10, 0))
+        middle.grid(row=2, column=0, sticky="nsew")
+        middle.rowconfigure(0, weight=1)
+        middle.columnconfigure(0, weight=1)
+        self.tree = ttk.Treeview(middle, columns=("pipe", "a", "b", "delta"), show="headings", height=14)
+        for column, heading, width in (("pipe", "Tubería", 90), ("a", "Escenario A (%)", 150),
+                                       ("b", "Escenario B (%)", 150), ("delta", "Diferencia B − A (pp)", 170)):
+            self.tree.heading(column, text=heading)
+            self.tree.column(column, width=width, anchor="e" if column != "pipe" else "w")
+        for level in LEVELS:                            # el color es el del escenario B
+            self.tree.tag_configure(level.key, background=level.color,
+                                    foreground="white" if level.key in ("near", "exceeded") else "black")
+        scroll = ttk.Scrollbar(middle, orient="vertical", command=self.tree.yview)
+        self.tree.configure(yscrollcommand=scroll.set)
+        self.tree.grid(row=0, column=0, sticky="nsew")
+        scroll.grid(row=0, column=1, sticky="ns")
+
+        bottom = ttk.Frame(self, padding=(10, 6, 10, 10))
+        bottom.grid(row=3, column=0, sticky="ew")
+        bottom.columnconfigure(0, weight=1)
+        ttk.Label(bottom, text="Utilización máxima de cada tubería durante toda la simulación. "
+                               "Orden: mayor diferencia primero. El color es el del escenario B.",
+                  wraplength=560, foreground="#555555").grid(row=0, column=0, sticky="w")
+        ttk.Button(bottom, text="Cerrar", command=self.close).grid(row=0, column=1, sticky="e")
+
+    def _selected_ids(self) -> tuple[str | None, str | None]:
+        index_a, index_b = self.box_a.current(), self.box_b.current()
+        id_a = self._ids[index_a] if 0 <= index_a < len(self._ids) else None
+        id_b = self._ids[index_b] if 0 <= index_b < len(self._ids) else None
+        return id_a, id_b
+
+    def _compare(self) -> None:
+        id_a, id_b = self._selected_ids()
+        if id_a is None or id_b is None:
+            messagebox.showwarning("Comparar escenarios", "Elija el escenario A y el escenario B.",
+                                   parent=self)
+            return
+        try:
+            result = self._on_compare(id_a, id_b)
+        except BicentenarioError as exc:
+            messagebox.showwarning("No se pudo comparar", str(exc), parent=self)
+            return
+        self.show_result(result)
+
+    def show_result(self, result) -> None:
+        self.summary_var.set(result.summary())
+        self.tree.delete(*self.tree.get_children())
+        for pipe_id, a_pct, b_pct, delta in result.to_rows():
+            self.tree.insert("", "end", iid=pipe_id,
+                             values=(pipe_id, f"{a_pct:.1f}", f"{b_pct:.1f}", f"{delta:+.1f}"),
+                             tags=(classify(b_pct).key,))
+
+    def close(self) -> None:
+        if self._on_close is not None:
+            self._on_close()
+        self.destroy()
