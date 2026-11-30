@@ -17,7 +17,7 @@ class CriticalTable(ttk.LabelFrame):
         self.rowconfigure(0, weight=1)
         self.columnconfigure(0, weight=1)
 
-        self.tree = ttk.Treeview(self, columns=("pipe", "pct", "state"), show="headings", height=6)
+        self.tree = ttk.Treeview(self, columns=("pipe", "pct", "state"), show="headings", height=5)
         for column, heading, width in (("pipe", "Tubería", 80), ("pct", "Utilización máx. (%)", 140),
                                        ("state", "Estado", 220)):
             self.tree.heading(column, text=heading)

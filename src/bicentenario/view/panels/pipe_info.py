@@ -16,17 +16,25 @@ _FIELDS = (
 
 
 class PipeInfoPanel(ttk.LabelFrame):
+    # Dos columnas de datos para que el panel sea bajito y quepa en pantallas chicas.
+    _LAYOUT = (("id", "nodes"), ("length", "diameter"), ("roughness", "slope"), ("qmax", "time"))
+
     def __init__(self, parent):
-        super().__init__(parent, text="Tubería seleccionada", padding=8)
+        super().__init__(parent, text="Tubería seleccionada", padding=6)
+        labels = dict(_FIELDS)
         self._vars = {key: tk.StringVar(value="—") for key, _ in _FIELDS}
-        for row, (key, label) in enumerate(_FIELDS):
-            ttk.Label(self, text=f"{label}:").grid(row=row, column=0, sticky="w", padx=(0, 8))
-            ttk.Label(self, textvariable=self._vars[key]).grid(row=row, column=1, sticky="w")
-        self._chip = tk.Label(self, bg=NO_DATA_COLOR, width=3, relief="solid", borderwidth=1)
-        self._chip.grid(row=len(_FIELDS) - 1, column=2, padx=(6, 0))
-        ttk.Label(self, text="Haga clic en una tubería del grafo, en la tabla de críticas, "
-                             "o búsquela por ID.", wraplength=300, foreground="#555555").grid(
-            row=len(_FIELDS), column=0, columnspan=3, sticky="w", pady=(6, 0))
+        for row, pair in enumerate(self._LAYOUT):
+            for col, key in enumerate(pair):
+                ttk.Label(self, text=f"{labels[key]}:").grid(
+                    row=row, column=2 * col, sticky="w", padx=(0 if col == 0 else 16, 4))
+                ttk.Label(self, textvariable=self._vars[key]).grid(row=row, column=2 * col + 1, sticky="w")
+        row = len(self._LAYOUT)
+        ttk.Label(self, text=f"{labels['util']}:").grid(row=row, column=0, sticky="w", padx=(0, 4))
+        ttk.Label(self, textvariable=self._vars["util"]).grid(row=row, column=1, columnspan=3, sticky="w")
+        self._chip = tk.Label(self, bg=NO_DATA_COLOR, width=3, relief="solid", borderwidth=1, highlightthickness=0)
+        self._chip.grid(row=row, column=4, sticky="e")
+        ttk.Label(self, text="Clic en una tubería (grafo o tabla) o búsquela por ID.",
+                  style="Muted.TLabel").grid(row=row + 1, column=0, columnspan=5, sticky="w", pady=(4, 0))
 
     def show(self, pipe: PipeRecord, *, time_text: str | None = None, pct: float | None = None) -> None:
         diameter = f"{pipe.diameter_m:g} m"

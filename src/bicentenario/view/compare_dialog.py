@@ -1,5 +1,4 @@
-"""Ventana para comparar dos escenarios de lluvia (RF11).
-
+"""Ventana para comparar dos escenarios de lluvia.
 Muestra, tubería por tubería, la utilización máxima de cada escenario y la
 diferencia en puntos porcentuales (positivo = el escenario B exige más a la tubería).
 La ventana no simula nada: llama a ``on_compare(id_a, id_b)`` (que viene del
@@ -13,6 +12,7 @@ from tkinter import messagebox, ttk
 from typing import Callable
 
 from bicentenario.errors import BicentenarioError
+from bicentenario.view import palette
 from bicentenario.view.color_scale import LEVELS, classify
 
 
@@ -24,6 +24,7 @@ class CompareDialog(tk.Toplevel):
         self._on_compare = on_compare
         self._on_close = on_close
         self.title("Comparar escenarios")
+        self.configure(background=palette.MINT)
         self.geometry("760x560")
         self.minsize(640, 420)
         self.transient(parent)
@@ -51,7 +52,7 @@ class CompareDialog(tk.Toplevel):
         self.compare_btn = ttk.Button(top, text="Comparar", command=self._compare)
         self.compare_btn.grid(row=0, column=2, rowspan=2, padx=(6, 0), sticky="ns")
         ttk.Label(top, text=f"{params_text}  (tomados de la ventana principal al abrir esta ventana)",
-                  foreground="#555555").grid(
+                  style="Muted.TLabel").grid(
             row=2, column=0, columnspan=3, sticky="w", pady=(4, 0))
 
         # resumen
@@ -82,7 +83,7 @@ class CompareDialog(tk.Toplevel):
         bottom.columnconfigure(0, weight=1)
         ttk.Label(bottom, text="Utilización máxima de cada tubería durante toda la simulación. "
                                "Orden: mayor diferencia primero. El color es el del escenario B.",
-                  wraplength=560, foreground="#555555").grid(row=0, column=0, sticky="w")
+                  wraplength=560, style="Muted.TLabel").grid(row=0, column=0, sticky="w")
         ttk.Button(bottom, text="Cerrar", command=self.close).grid(row=0, column=1, sticky="e")
 
     def _selected_ids(self) -> tuple[str | None, str | None]:

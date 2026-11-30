@@ -5,9 +5,6 @@
     >50–75 % Naranja       Utilización alta
     >75–100 % Rojo         Cercana a la capacidad máxima
     >100 %   Rojo oscuro   Capacidad excedida
-
-
-Este modulo es una función pura: no depende de Tkinter, así que se prueba sola.
 """
 
 from __future__ import annotations
@@ -15,9 +12,11 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+from bicentenario.view.palette import SKY
+
 _TOLERANCE = 1e-9
 
-NO_DATA_COLOR = "#B0B0B0"   # gris: tubería sin dato (simulación no iniciada)
+NO_DATA_COLOR = SKY   # azul turquesa de la paleta: tubería sin dato (simulación no iniciada)
 
 
 @dataclass(frozen=True)
@@ -49,10 +48,6 @@ LEVELS: tuple[UtilizationLevel, ...] = (
 
 def classify(utilization_pct: float) -> UtilizationLevel:
     """Nivel de la escala al que pertenece un porcentaje de utilización.
-
-    Lanza ``ValueError`` si el valor es NaN, infinito o negativo (eso indicaría
-    un error en la simulación, no un caso normal). Negativos de ruido numérico
-    (> -1e-9) se tratan como 0.
     """
     value = float(utilization_pct)
     if not math.isfinite(value):

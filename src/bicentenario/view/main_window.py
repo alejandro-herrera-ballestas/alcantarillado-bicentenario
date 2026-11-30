@@ -20,12 +20,13 @@ from bicentenario.io.records import Severity
 from bicentenario.io.validators import validate_simulation_params
 from bicentenario.view.color_scale import classify, utilization_color
 from bicentenario.view.compare_dialog import CompareDialog
-from bicentenario.view.graph_canvas import GraphCanvas
+from bicentenario.view.graph_view import GraphView
 from bicentenario.view.panels.controls import ControlsPanel
 from bicentenario.view.panels.critical_table import CriticalTable
 from bicentenario.view.panels.legend import LegendPanel
 from bicentenario.view.panels.pipe_info import PipeInfoPanel
 from bicentenario.view.panels.summary import SummaryPanel
+from bicentenario.view.theme import apply_theme
 
 DEMO_MODE = False       # True solo si se vuelve a usar un historial de demostración (ver AppController)
 DEMO_NOTICE = "DEMOSTRACIÓN: los porcentajes son inventados para probar la interfaz, NO son resultados reales."
@@ -37,8 +38,9 @@ class MainWindow:
         self.root = root
         root.title("Red de alcantarillado – Ciudad Bicentenario" + ("  [DEMO]" if DEMO_MODE else ""))
         root.geometry("1280x800")
-        root.minsize(1100, 680)
+        root.minsize(1100, 700)
         root.report_callback_exception = self._on_unexpected_error
+        apply_theme(root)
 
         self.app = AppController()
         self.playback = PlaybackController(root, self._on_frame, self._on_state,
@@ -84,17 +86,31 @@ class MainWindow:
         search_entry.bind("<Return>", lambda _e: self._safe(self._search_pipe))
         ttk.Label(top, text="Buscar tubería (ej. P12):").pack(side="right")
 
-        # --- zona central: grafo a la izquierda, paneles a la derecha
-        middle = ttk.Frame(root)
-        middle.grid(row=1, column=0, sticky="nsew")
-        middle.columnconfigure(0, weight=1)
-        middle.rowconfigure(0, weight=1)
+        # --- cuerpo: a la izquierda el grafo con la tabla debajo; a la derecha, de arriba a abajo,
+        #     todos los paneles (simulación, leyenda y tubería seleccionada) con toda la altura
+        body = ttk.Frame(root)
+        body.grid(row=1, column=0, sticky="nsew")
+        body.columnconfigure(0, weight=1)
+        body.rowconfigure(0, weight=1)
 
-        self.tk_canvas = tk.Canvas(middle, bg="white", highlightthickness=1, highlightbackground="#bbbbbb")
-        self.tk_canvas.grid(row=0, column=0, sticky="nsew", padx=(8, 4), pady=4)
-        self.graph = GraphCanvas(self.tk_canvas, on_pipe_selected=self._pipe_clicked)
+        left = ttk.Frame(body)
+        left.grid(row=0, column=0, sticky="nsew", padx=(8, 4), pady=4)
+        left.columnconfigure(0, weight=1)
+        left.rowconfigure(0, weight=1)
 
-        side = ttk.Frame(middle)
+        self.graph_view = GraphView(left, on_pipe_selected=self._pipe_clicked)
+        self.graph_view.grid(row=0, column=0, sticky="nsew")
+        self.graph = self.graph_view.graph
+
+        bottom = ttk.Frame(left)
+        bottom.grid(row=1, column=0, sticky="ew", pady=(6, 0))
+        bottom.columnconfigure(0, weight=1)
+        self.critical = CriticalTable(bottom, on_select=self._critical_chosen)
+        self.critical.grid(row=0, column=0, sticky="ew")
+        self.summary = SummaryPanel(bottom)
+        self.summary.grid(row=0, column=1, sticky="ns", padx=(6, 0))
+
+        side = ttk.Frame(body)
         side.grid(row=0, column=1, sticky="ns", padx=(4, 8), pady=4)
         self.controls = ControlsPanel(
             side,
@@ -108,19 +124,10 @@ class MainWindow:
         self.pipe_info = PipeInfoPanel(side)
         self.pipe_info.pack(fill="x")
 
-        # --- parte inferior: críticas y resumen
-        bottom = ttk.Frame(root)
-        bottom.grid(row=2, column=0, sticky="ew", padx=8)
-        bottom.columnconfigure(0, weight=1)
-        self.critical = CriticalTable(bottom, on_select=self._critical_chosen)
-        self.critical.grid(row=0, column=0, sticky="ew")
-        self.summary = SummaryPanel(bottom)
-        self.summary.grid(row=0, column=1, sticky="ns", padx=(6, 0))
-
         # --- barra de estado
         self.status_var = tk.StringVar()
-        ttk.Label(root, textvariable=self.status_var, anchor="w", relief="sunken",
-                  padding=(6, 2)).grid(row=3, column=0, sticky="ew", pady=(6, 0))
+        ttk.Label(root, textvariable=self.status_var, anchor="w", style="Status.TLabel").grid(
+            row=2, column=0, sticky="ew", pady=(6, 0))
 
     def _open_excel(self) -> None:
         path = filedialog.askopenfilename(

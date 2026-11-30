@@ -10,7 +10,7 @@ from bicentenario.controller.simulation_controller import PlaybackState
 
 class ControlsPanel(ttk.LabelFrame):
     def __init__(self, parent, *, on_start, on_pause, on_resume, on_reset, on_seek):
-        super().__init__(parent, text="Simulación", padding=8)
+        super().__init__(parent, text="Simulación", padding=6)
         self._on_seek = on_seek
         self._scenario_ids: list[str] = []
         self._shown_step = 0
@@ -21,22 +21,24 @@ class ControlsPanel(ttk.LabelFrame):
         self.step_var = tk.StringVar(value="1")
         self.time_var = tk.StringVar(value="t = 0 min")
 
-        self.columnconfigure(0, weight=1)
-        ttk.Label(self, text="Escenario de lluvia:").grid(row=0, column=0, columnspan=2, sticky="w")
+        self.columnconfigure(1, weight=1)
+        self.columnconfigure(3, weight=1)
+        ttk.Label(self, text="Escenario de lluvia:").grid(row=0, column=0, columnspan=4, sticky="w")
         self.scenario_box = ttk.Combobox(self, textvariable=self.scenario_var,
                                          state="readonly", width=36)
-        self.scenario_box.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(0, 6))
+        self.scenario_box.grid(row=1, column=0, columnspan=4, sticky="ew", pady=(0, 6))
 
+        # Duración e intervalo en la misma fila (ahorra altura)
         ttk.Label(self, text="Duración (min):").grid(row=2, column=0, sticky="w")
-        self.duration_entry = ttk.Entry(self, textvariable=self.duration_var, width=8)
-        self.duration_entry.grid(row=2, column=1, sticky="e", pady=1)
-        ttk.Label(self, text="Intervalo (min):").grid(row=3, column=0, sticky="w")
-        self.step_entry = ttk.Entry(self, textvariable=self.step_var, width=8)
-        self.step_entry.grid(row=3, column=1, sticky="e", pady=1)
+        self.duration_entry = ttk.Entry(self, textvariable=self.duration_var, width=6)
+        self.duration_entry.grid(row=2, column=1, sticky="w", padx=(4, 12))
+        ttk.Label(self, text="Intervalo (min):").grid(row=2, column=2, sticky="w")
+        self.step_entry = ttk.Entry(self, textvariable=self.step_var, width=6)
+        self.step_entry.grid(row=2, column=3, sticky="w", padx=(4, 0))
 
         buttons = ttk.Frame(self)
-        buttons.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(8, 4))
-        self.start_btn = ttk.Button(buttons, text="Iniciar", command=on_start)
+        buttons.grid(row=3, column=0, columnspan=4, sticky="ew", pady=(8, 4))
+        self.start_btn = ttk.Button(buttons, text="Iniciar", command=on_start, style="Accent.TButton")
         self.pause_btn = ttk.Button(buttons, text="Pausar", command=on_pause)
         self.resume_btn = ttk.Button(buttons, text="Reanudar", command=on_resume)
         self.reset_btn = ttk.Button(buttons, text="Reiniciar", command=on_reset)
@@ -44,16 +46,15 @@ class ControlsPanel(ttk.LabelFrame):
             buttons.columnconfigure(i, weight=1)
             button.grid(row=0, column=i, padx=2, sticky="ew")
 
-        ttk.Label(self, textvariable=self.time_var).grid(row=5, column=0, columnspan=2, sticky="w")
+        ttk.Label(self, textvariable=self.time_var).grid(row=4, column=0, columnspan=4, sticky="w")
         self.slider = ttk.Scale(self, from_=0, to=1, orient="horizontal", command=self._slider_moved)
-        self.slider.grid(row=6, column=0, columnspan=2, sticky="ew", pady=(2, 0))
-        ttk.Label(self, text="Arrastre la barra (con la simulación en pausa) para ver\n"
-                             "instantes anteriores.", foreground="#555555").grid(
-            row=7, column=0, columnspan=2, sticky="w")
+        self.slider.grid(row=5, column=0, columnspan=4, sticky="ew", pady=(2, 0))
+        ttk.Label(self, text="Arrastre la barra (en pausa) para ver instantes anteriores.",
+                  style="Muted.TLabel").grid(row=6, column=0, columnspan=4, sticky="w")
 
         self.apply_state(False, PlaybackState.EMPTY)
 
-    # ------------------------------------------------------------- lectura
+    #  lectura
     def set_scenarios(self, choices: list[tuple[str, str]]) -> None:
         """``choices``: lista de ``(id, texto)``."""
         self._scenario_ids = [cid for cid, _ in choices]
@@ -67,7 +68,7 @@ class ControlsPanel(ttk.LabelFrame):
     def get_params_text(self) -> tuple[str, str]:
         return self.duration_var.get(), self.step_var.get()
 
-    # ----------------------------------------------------------- escritura
+    #  escritura
     def set_time(self, text: str) -> None:
         self.time_var.set(text)
 
@@ -101,7 +102,7 @@ class ControlsPanel(ttk.LabelFrame):
     def _enable(widget, enabled: bool) -> None:
         widget.state(["!disabled"] if enabled else ["disabled"])
 
-    # ------------------------------------------------------------- eventos
+    #  eventos
     def _slider_moved(self, value) -> None:
         if self._programmatic:
             return
