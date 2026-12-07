@@ -2,7 +2,7 @@
 
 Define:
 * :class:`PipeState` / :class:`NodeState` — estado de una tubería y de un pozo
-  en un instante (caudal, utilización, sobrecarga y exceso acumulado; S12).
+  en un instante (caudal, utilización, sobrecarga y volumen; S12).
 * :class:`Snapshot` — estado completo de la red en un paso. Se comporta como
   un **mapeo ``pipe_id -> utilización (%)``** para que ``PlaybackController`` y
   la vista lo consuman sin adaptaciones (contrato verificado en
@@ -50,12 +50,13 @@ class PipeState:
 
     Attributes:
         pipe_id: Identificador de la tubería (``"P1"``, …).
-        flow: Caudal **ofrecido** a la tubería en el paso (m³/s); es el que
-            define la utilización (S12d).
-        utilization_pct: ``O = Q / Qmax · 100``; puede superar 100 (S12).
-        overloaded: ``True`` si el caudal ofrecido excede ``Qmax`` (S12b).
-        excess: Exceso retenido acumulado atribuido a esta tubería, expresado
-            como caudal equivalente (m³/s); no desaparece del modelo (S12b).
+        flow: Demanda nueva asignada (m³/s), usada para calcular utilización.
+        utilization_pct: Porcentaje de capacidad solicitado.
+        overloaded: Indica que la demanda nueva supera la capacidad.
+        excess: Volumen retenido en el pozo de origen atribuido a esta salida (m³).
+        transported_m3_s: Caudal que ingresa a la tubería en este paso.
+        in_transit_m3: Volumen en tránsito al final del paso.
+        arrived_m3: Volumen que completa el tránsito en este paso.
     """
 
     pipe_id: str
@@ -64,29 +65,31 @@ class PipeState:
     overloaded: bool
     excess: float
 
+    transported_m3_s: float = 0.0
+    in_transit_m3: float = 0.0
+    arrived_m3: float = 0.0
+
+    @property
+    def requested_m3_s(self) -> float:
+        """Demanda nueva que determina el color de la tubería."""
+        return self.flow
+
     @classmethod
-    def from_flow(cls, pipe_id: str, flow: float, qmax: float, excess: float = 0.0) -> "PipeState":
-        """Construye el estado a partir del caudal ofrecido y su ``Qmax`` (S12).
-
-        Calcula la utilización con
-        :func:`~bicentenario.model.simulation.rules.utilization_pct` y marca la
-        sobrecarga cuando ``flow > qmax`` (S12b).
-
-        Args:
-            pipe_id: Identificador de la tubería.
-            flow: Caudal ofrecido en el paso (m³/s, >= 0).
-            qmax: Capacidad máxima de la tubería (m³/s, > 0).
-            excess: Exceso retenido acumulado atribuido (m³, >= 0).
-
-        Returns:
-            El estado inmutable de la tubería.
-        """
+    def from_flow(
+        cls, pipe_id: str, flow: float, qmax: float, excess: float = 0.0,
+        *, transported_m3_s: float = 0.0, in_transit_m3: float = 0.0,
+        arrived_m3: float = 0.0,
+    ) -> "PipeState":
+        """Calcula utilización y sobrecarga a partir de la demanda nueva."""
         return cls(
             pipe_id=str(pipe_id),
             flow=float(flow),
             utilization_pct=utilization_pct(flow, qmax),
             overloaded=flow > qmax,
             excess=float(excess),
+            transported_m3_s=transported_m3_s,
+            in_transit_m3=in_transit_m3,
+            arrived_m3=arrived_m3,
         )
 
 
@@ -97,8 +100,7 @@ class NodeState:
     Attributes:
         node_id: Identificador del nodo.
         inflow: Caudal que llega al nodo en el paso (m³/s).
-        stored: Exceso retenido acumulado en el pozo, expresado como caudal
-            equivalente (m³/s); se reintenta evacuar en pasos posteriores (S12b).
+        stored: Volumen retenido en el pozo al final del paso (m³).
         is_source: ``True`` si el nodo es una fuente (recibe escorrentía).
         is_sink: ``True`` si el nodo es sumidero: descarga fuera del modelo (S8).
     """
@@ -134,6 +136,8 @@ class Snapshot(Mapping[str, float]):
     time_min: float
     pipes: Mapping[str, PipeState]
     nodes: Mapping[str, NodeState]
+    rainfall_m3: float | None = None  # Aporte externo de lluvia en el paso.
+    discharged_m3: float = 0.0       # Descarga total de los sumideros en el paso.
 
     def __post_init__(self) -> None:
         # Copia inmutable: un snapshot del historial no debe poder alterarse.

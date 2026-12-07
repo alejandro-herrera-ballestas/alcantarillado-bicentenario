@@ -1,6 +1,6 @@
-"""Método racional: genera caudales de escorrentía a partir de la intensidad de lluvia
-y repartelos entre los nodos fuente según la capacidad de salida de sus tuberías.
-Aplica los supuestos de ``docs/supuestos.md``:
+"""Genera aportes de lluvia con el método racional.
+
+Las cuencas sin nodo asignado aportan por igual a cada fuente. Aplica los supuestos de ``docs/supuestos.md``:
 
 Traduce la intensidad de lluvia de un escenario de precipitación en caudales de
 entrada a la red, nodo por nodo, aplicando los supuestos de
@@ -12,8 +12,7 @@ S5 | La intensidad de lluvia es constante durante el escenario.
 S6 | El reparto de caudales entre nodos fuente es determinista: no depende
     del orden de iteración ni de la precisión de coma flotante.
 S10 | El caudal de escorrentía de una cuenca se calcula con el método racional.
-S10b | El caudal de una cuenca sin nodo se reparte entre los nod
-os fuente según la capacidad de salida de sus tuberías.
+S10b | El área de una cuenca sin nodo se divide por igual entre los nodos fuente.
 S10c | El caudal de una cuenca con nodo se asigna al nodo de la cuenca.
 S11b | La suma de los caudales repartidos entre nodos fuente es igual al 
 caudal total de la cuenca sin nodo.
@@ -28,8 +27,6 @@ from __future__ import annotations
 import math
 from collections.abc import Iterable, Sequence
 from typing import Protocol
-
-from bicentenario.model.simulation.rules import split_flow
 
 __all__ = [     #: supuestos aplicados en este módulo
     "RATIONAL_COEFFICIENT",
@@ -105,7 +102,7 @@ def rational_flow(runoff_coeff: float, intensity_mm_h: float, area_ha: float) ->
 
 
 # ---------------------------------------------------------------------------
-# Capacidad de salida de cada fuente (S10b, S6)
+# Consulta de capacidad de salida de cada fuente
 # ---------------------------------------------------------------------------
 def source_capacity_weights(
     source_ids: Sequence[str],
@@ -113,9 +110,7 @@ def source_capacity_weights(
 ) -> dict[str, float]:
     """Capacidad total de salida de cada nodo fuente.
 
-    Suma las ``qmax`` de las tuberías que **salen** de cada fuente (S10b). Las
-    claves se devuelven ordenadas y cada suma usa ``math.fsum``, que es exacta
-    e independiente del orden de iteración: el reparto es determinista (S6).
+    Suma las capacidades de las tuberías salientes y devuelve las claves ordenadas.
     """
     ordered_sources = sorted(dict.fromkeys(str(source) for source in source_ids))
     wanted = set(ordered_sources)
@@ -141,10 +136,9 @@ def distribute_basin_flow(
 ) -> dict[str, float]:
     """Reparte el caudal de una cuenca sin nodo entre los nodos fuente (S10b).
 
-    El reparto es proporcional a :func:`source_capacity_weights`; si todas las
-    capacidades son 0 (o ninguna fuente tiene salidas), es uniforme. Se apoya
-    en :func:`~bicentenario.model.simulation.rules.split_flow`, que conserva la
-    masa (S11b), y devuelve las claves ordenadas (S6).
+    Para una intensidad y un coeficiente comunes, repartir el caudal total
+    en partes iguales equivale a repartir el área de la cuenca en partes iguales.
+    Se conserva el argumento pipes por compatibilidad con las llamadas existentes.
     """
     ordered_sources = sorted(dict.fromkeys(str(source) for source in source_ids))
     if not ordered_sources:
@@ -152,9 +146,8 @@ def distribute_basin_flow(
             "No hay nodos fuente entre los que repartir el caudal de la cuenca sin nodo."
         )
 
-    weights = source_capacity_weights(ordered_sources, pipes)
-    shares = split_flow(total_flow, [weights[source] for source in ordered_sources])
-    return {source: share for source, share in zip(ordered_sources, shares)}
+    share = _non_negative(total_flow, "El caudal total") / len(ordered_sources)
+    return dict.fromkeys(ordered_sources, share)
 
 
 # ---------------------------------------------------------------------------
@@ -183,7 +176,6 @@ def compute_inflows(
     """
     intensity = _non_negative(scenario.intensity_mm_h, "La intensidad del escenario (mm/h)")
     ordered_sources = sorted(dict.fromkeys(str(source) for source in source_ids))
-    pipe_list = list(pipes)
 
     ordered_basins = sorted(
         basins,
@@ -201,7 +193,7 @@ def compute_inflows(
         flow = rational_flow(basin.runoff_coeff, intensity, basin.area_ha)
         node = basin.node
         if node is None or not str(node).strip():
-            shares = distribute_basin_flow(flow, ordered_sources, pipe_list)
+            shares = distribute_basin_flow(flow, ordered_sources, pipes)
             for target, share in shares.items():
                 contributions.setdefault(target, []).append(share)
         else:

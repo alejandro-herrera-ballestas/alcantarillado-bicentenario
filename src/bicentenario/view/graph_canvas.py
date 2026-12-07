@@ -61,6 +61,8 @@ class GraphCanvas:
         self._sinks: set[str] = set()
         self._colors: dict[str, str] = {}
         self._selected: str | None = None
+        self._upstream: set[str] = set()
+        self._downstream: set[str] = set()
         self._inner_w = 0.0
         self._inner_h = 0.0
         self._fit_mode = True
@@ -91,6 +93,8 @@ class GraphCanvas:
         self._sources, self._sinks = set(sources), set(sinks)
         self._colors = {}
         self._selected = None
+        self._upstream.clear()
+        self._downstream.clear()
         self._measure_world()
         self.view.set_world(self._inner_w + 2 * self.MARGIN, self._inner_h + 2 * self.MARGIN)
         self.view.set_view_size(*self._size())
@@ -122,8 +126,27 @@ class GraphCanvas:
 
     def select_pipe(self, pipe_id: str | None) -> None:
         """Resalta una tubería (o quita la selección con ``None``)."""
-        self._selected = pipe_id if pipe_id in self._index_by_id else None
+        selected = pipe_id if pipe_id in self._index_by_id else None
+        if selected != self._selected:
+            self._upstream.clear()
+            self._downstream.clear()
+        self._selected = selected
         self._draw_selection()
+
+    def set_route_highlights(self, upstream: set[str], downstream: set[str]) -> None:
+        self._upstream = upstream.intersection(self._index_by_id)
+        self._downstream = downstream.intersection(self._index_by_id)
+        self._draw_selection()
+
+    def reveal_pipe(self, pipe_id: str) -> None:
+        if pipe_id not in self._index_by_id:
+            return
+        route = self._world_route(pipe_id)
+        if route is not None:
+            center = self._label_anchor(route)
+            x, y = self.view.to_screen(*center)
+            if not (0 <= x <= self.view.view_w and 0 <= y <= self.view.view_h):
+                self.center_on_world(*center)
 
     @property
     def selected(self) -> str | None:
@@ -283,13 +306,23 @@ class GraphCanvas:
     def _draw_selection(self) -> None:
         canvas = self.canvas
         canvas.delete("selection")
+        canvas.delete("connections")
+        scale = self._symbol_scale()
+        for ids, color in ((self._upstream, palette.UPSTREAM), (self._downstream, palette.DOWNSTREAM)):
+            for pipe_id in sorted(ids):
+                route = self._pipe_points(pipe_id)
+                if route is not None:
+                    canvas.create_line(*[value for point in route for value in point],
+                                       width=self.HALO_WIDTH * scale, fill=color,
+                                       dash=(4, 3), tags=("connections",))
+        if self._upstream or self._downstream:
+            canvas.tag_lower("connections", "pipe")
         if self._selected is None or not self._layout:
             return
         pipe_id = self._selected
         points = self._pipe_points(pipe_id)
         if points is None:
             return
-        scale = self._symbol_scale()
         canvas.create_line(*[value for point in points for value in point],
                            width=self.HALO_WIDTH * scale, fill=HALO_COLOR,
                            capstyle="round", joinstyle="round", tags=("selection",))

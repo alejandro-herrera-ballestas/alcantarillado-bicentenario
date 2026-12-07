@@ -254,9 +254,9 @@ def _check_basins(dataset: RawDataset, nodes: set[str], report: ValidationReport
         if b.node is not None and b.node not in nodes:
             report.error(f"La cuenca apunta al nodo '{b.node}', que no existe", **where)
 
-    if any(b.node is None for b in dataset.basins):
-        report.warning("La cuenca no indica en qué nodo(s) entra el caudal de lluvia: la regla "
-                       "de reparto debe definirla el docente", sheet=BASIN_SHEET)
+    if dataset.sources and any(b.node is None for b in dataset.basins):
+        report.info("El área de cada cuenca sin nodo asignado se reparte por igual "
+                    "entre los nodos fuente.", sheet=BASIN_SHEET)
 
 
 def _check_scenarios(dataset: RawDataset, report: ValidationReport) -> None:
@@ -298,9 +298,9 @@ def _check_inflow_scale(dataset: RawDataset, report: ValidationReport) -> None:
         report.warning(
             f"Con el escenario más fuerte ({strongest.id}: {strongest.intensity_mm_h:g} mm/h) las "
             f"cuencas aportan {inflow:.2f} m³/s en total, unas {ratio:.0f} veces la capacidad de "
-            f"las tuberías que llegan al sumidero ({outlet_capacity:.3f} m³/s). Casi toda la red "
-            f"quedará sobrecargada: confirme con el docente la unidad del área (¿ha?) y cómo se "
-            f"reparte el caudal entre los nodos", sheet=BASIN_SHEET)
+            f"las tuberías que llegan al sumidero ({outlet_capacity:.3f} m³/s). "
+            "Revise qué tuberías se sobrecargan en el resultado de la simulación.",
+            sheet=BASIN_SHEET)
 
 
 

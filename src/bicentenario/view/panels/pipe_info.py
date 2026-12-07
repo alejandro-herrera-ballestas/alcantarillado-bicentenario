@@ -5,21 +5,28 @@ from __future__ import annotations
 import tkinter as tk
 from tkinter import ttk
 
-from bicentenario.io.records import PipeRecord
+from bicentenario.model.domain.pipe import Pipe
+from bicentenario.model.simulation.snapshot import PipeState
+from bicentenario.view import palette
 from bicentenario.view.color_scale import NO_DATA_COLOR, classify
 
 _FIELDS = (
     ("id", "Tubería"), ("nodes", "Conexión"), ("length", "Longitud"), ("diameter", "Diámetro"),
     ("roughness", "Rugosidad n"), ("slope", "Pendiente S"), ("qmax", "Capacidad máx."),
     ("time", "Instante"), ("util", "Utilización"),
+    ("requested", "Solicitado"), ("transported", "Transportado"),
+    ("transit", "En tránsito"), ("retained", "Retenido"),
 )
 
 
 class PipeInfoPanel(ttk.LabelFrame):
     # Dos columnas de datos para que el panel sea bajito y quepa en pantallas chicas.
-    _LAYOUT = (("id", "nodes"), ("length", "diameter"), ("roughness", "slope"), ("qmax", "time"))
+    _LAYOUT = (
+        ("id", "nodes"), ("length", "diameter"), ("roughness", "slope"),
+        ("qmax", "time"), ("requested", "transported"), ("transit", "retained"),
+    )
 
-    def __init__(self, parent):
+    def __init__(self, parent, *, on_connections, on_chart):
         super().__init__(parent, text="Tubería seleccionada", padding=6)
         labels = dict(_FIELDS)
         self._vars = {key: tk.StringVar(value="—") for key, _ in _FIELDS}
@@ -33,10 +40,28 @@ class PipeInfoPanel(ttk.LabelFrame):
         ttk.Label(self, textvariable=self._vars["util"]).grid(row=row, column=1, columnspan=3, sticky="w")
         self._chip = tk.Label(self, bg=NO_DATA_COLOR, width=3, relief="solid", borderwidth=1, highlightthickness=0)
         self._chip.grid(row=row, column=4, sticky="e")
-        ttk.Label(self, text="Clic en una tubería (grafo o tabla) o búsquela por ID.",
-                  style="Muted.TLabel").grid(row=row + 1, column=0, columnspan=5, sticky="w", pady=(4, 0))
+        actions = ttk.Frame(self)
+        actions.grid(row=row + 1, column=0, columnspan=5, sticky="ew", pady=(6, 0))
+        self.show_connections = tk.BooleanVar(value=False)
+        self.connections_btn = ttk.Checkbutton(actions, text="Resaltar conexiones",
+                                               variable=self.show_connections, command=on_connections)
+        self.connections_btn.pack(side="left")
+        self.chart_btn = ttk.Button(actions, text="Ver gráfica", command=on_chart)
+        self.chart_btn.pack(side="right")
+        self._upstream = tk.StringVar()
+        self._downstream = tk.StringVar()
+        legend = ttk.Frame(self)
+        legend.grid(row=row + 2, column=0, columnspan=5, sticky="ew", pady=(4, 0))
+        ttk.Label(legend, textvariable=self._upstream, foreground=palette.UPSTREAM).pack(side="left")
+        ttk.Label(legend, textvariable=self._downstream, foreground=palette.DOWNSTREAM).pack(side="right")
+        self.clear()
 
-    def show(self, pipe: PipeRecord, *, time_text: str | None = None, pct: float | None = None) -> None:
+    def set_connection_counts(self, upstream: int = 0, downstream: int = 0, *, visible=False) -> None:
+        self._upstream.set(f"Aguas arriba: {upstream}" if visible else "")
+        self._downstream.set(f"Aguas abajo: {downstream}" if visible else "")
+
+    def show(self, pipe: Pipe, *, time_text: str | None = None, pct: float | None = None,
+             state: PipeState | None = None) -> None:
         diameter = f"{pipe.diameter_m:g} m"
         if pipe.diameter_in is not None:
             diameter += f" ({pipe.diameter_in:g} in)"
@@ -48,6 +73,12 @@ class PipeInfoPanel(ttk.LabelFrame):
         self._vars["slope"].set(f"{pipe.slope:g} m/m")
         self._vars["qmax"].set(f"{pipe.qmax:.4f} m³/s")
         self._vars["time"].set(time_text or "—")
+        self.connections_btn.state(["!disabled"])
+        self.chart_btn.state(["!disabled"] if state is not None else ["disabled"])
+        self._vars["requested"].set(f"{state.requested_m3_s:.6f} m³/s" if state is not None else "—")
+        self._vars["transported"].set(f"{state.transported_m3_s:.6f} m³/s" if state is not None else "—")
+        self._vars["transit"].set(f"{state.in_transit_m3:.3f} m³" if state is not None else "—")
+        self._vars["retained"].set(f"{state.excess:.3f} m³" if state is not None else "—")
         if pct is None:
             self._vars["util"].set("—")
             self._chip.configure(bg=NO_DATA_COLOR)
@@ -57,6 +88,9 @@ class PipeInfoPanel(ttk.LabelFrame):
             self._chip.configure(bg=level.color)
 
     def clear(self) -> None:
+        self.connections_btn.state(["disabled"])
+        self.chart_btn.state(["disabled"])
+        self.set_connection_counts()
         for var in self._vars.values():
             var.set("—")
         self._chip.configure(bg=NO_DATA_COLOR)
