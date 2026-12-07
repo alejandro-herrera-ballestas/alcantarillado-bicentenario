@@ -20,6 +20,7 @@ from bicentenario.io.records import Severity
 from bicentenario.io.validators import validate_simulation_params
 from bicentenario.model.algorithms.critical_pipes import critical_pipes
 from bicentenario.model.simulation.snapshot import Snapshot
+from bicentenario.view import palette
 from bicentenario.view.flow_chart import show_flow_chart
 from bicentenario.view.color_scale import classify, utilization_color
 from bicentenario.view.compare_dialog import CompareDialog
@@ -40,8 +41,10 @@ class MainWindow:
     def __init__(self, root: tk.Tk, default_data: str | Path | None = None):
         self.root = root
         root.title("Red de alcantarillado – Ciudad Bicentenario" + ("  [DEMO]" if DEMO_MODE else ""))
-        root.geometry("1280x800")
-        root.minsize(1100, 700)
+        win_width = min(1360, max(1100, root.winfo_screenwidth() - 32))
+        win_height = min(850, max(620, root.winfo_screenheight() - 90))
+        root.geometry(f"{win_width}x{win_height}")
+        root.minsize(1100, 620)
         root.report_callback_exception = self._on_unexpected_error
         apply_theme(root)
 
@@ -65,15 +68,29 @@ class MainWindow:
     def _build(self) -> None:
         root = self.root
         root.columnconfigure(0, weight=1)
-        root.rowconfigure(1, weight=1)
+        root.rowconfigure(2, weight=1)
 
-        # --- barra superior: abrir datos y buscar tubería
-        top = ttk.Frame(root, padding=(8, 6))
-        top.grid(row=0, column=0, sticky="ew")
+        header = ttk.Frame(root, style="Header.TFrame", padding=(18, 9))
+        header.grid(row=0, column=0, sticky="ew")
+        mark = tk.Canvas(header, width=36, height=36, background=palette.HEADER, highlightthickness=0)
+        mark.pack(side="left", padx=(0, 12))
+        mark.create_oval(1, 1, 35, 35, fill=palette.PRIMARY, outline="")
+        mark.create_line(12, 12, 24, 18, 12, 24, fill=palette.WHITE, width=1.5)
+        for x, y in ((11, 12), (11, 24), (25, 18)):
+            mark.create_oval(x - 2, y - 2, x + 2, y + 2, fill=palette.WHITE, outline="")
+        heading = ttk.Frame(header, style="Header.TFrame")
+        heading.pack(side="left")
+        ttk.Label(heading, text="Ciudad Bicentenario", style="Title.TLabel").pack(anchor="w")
+        ttk.Label(heading, text="Red de alcantarillado · Cartagena", style="HeaderMeta.TLabel").pack(anchor="w")
+        self.network_var = tk.StringVar(value="Sin datos cargados")
+        ttk.Label(header, textvariable=self.network_var, style="HeaderMeta.TLabel").pack(side="right")
+
+        top = ttk.Frame(root, style="Toolbar.TFrame", padding=(14, 7))
+        top.grid(row=1, column=0, sticky="ew")
         ttk.Button(top, text="Abrir Excel…", command=lambda: self._safe(self._open_excel)).pack(side="left")
         ttk.Button(top, text="Abrir carpeta CSV…", command=lambda: self._safe(self._open_csv_folder)).pack(
             side="left", padx=(6, 0))
-        self.report_btn = ttk.Button(top, text="Ver avisos de los datos",
+        self.report_btn = ttk.Button(top, text="Avisos de datos",
                                      command=lambda: self._safe(self._show_report_dialog))
         self.report_btn.pack(side="left", padx=(6, 0))
         self.export_btn = ttk.Button(top, text="Exportar reporte…",
@@ -83,21 +100,22 @@ class MainWindow:
                                       command=lambda: self._safe(self._open_compare))
         self.compare_btn.pack(side="left", padx=(6, 0))
         self.search_var = tk.StringVar()
-        ttk.Button(top, text="Buscar", command=lambda: self._safe(self._search_pipe)).pack(side="right")
+        ttk.Button(top, text="Buscar", style="Accent.TButton",
+                   command=lambda: self._safe(self._search_pipe)).pack(side="right")
         search_entry = ttk.Entry(top, textvariable=self.search_var, width=10)
         search_entry.pack(side="right", padx=4)
         search_entry.bind("<Return>", lambda _e: self._safe(self._search_pipe))
-        ttk.Label(top, text="Buscar tubería (ej. P12):").pack(side="right")
+        ttk.Label(top, text="ID de tubería").pack(side="right")
 
         # --- cuerpo: a la izquierda el grafo con la tabla debajo; a la derecha, de arriba a abajo,
         #     todos los paneles (simulación, leyenda y tubería seleccionada) con toda la altura
-        body = ttk.Frame(root)
-        body.grid(row=1, column=0, sticky="nsew")
+        body = ttk.Frame(root, style="Workspace.TFrame")
+        body.grid(row=2, column=0, sticky="nsew")
         body.columnconfigure(0, weight=1)
         body.rowconfigure(0, weight=1)
 
-        left = ttk.Frame(body)
-        left.grid(row=0, column=0, sticky="nsew", padx=(8, 4), pady=4)
+        left = ttk.Frame(body, style="Workspace.TFrame")
+        left.grid(row=0, column=0, sticky="nsew", padx=(14, 6), pady=(10, 0))
         left.columnconfigure(0, weight=1)
         left.rowconfigure(0, weight=1)
 
@@ -105,17 +123,42 @@ class MainWindow:
         self.graph_view.grid(row=0, column=0, sticky="nsew")
         self.graph = self.graph_view.graph
 
-        bottom = ttk.Frame(left)
-        bottom.grid(row=1, column=0, sticky="ew", pady=(6, 0))
+        bottom = ttk.Frame(left, style="Workspace.TFrame")
+        bottom.grid(row=1, column=0, sticky="ew", pady=(10, 0))
         bottom.columnconfigure(0, weight=1)
         self.critical = CriticalTable(bottom, on_select=self._critical_chosen,
                                       on_peak=lambda row: self._safe(self._go_to_peak, row))
         self.critical.grid(row=0, column=0, sticky="ew")
         self.summary = SummaryPanel(bottom)
-        self.summary.grid(row=0, column=1, sticky="ns", padx=(6, 0))
+        self.summary.grid(row=0, column=1, sticky="ns", padx=(10, 0))
 
-        side = ttk.Frame(body)
-        side.grid(row=0, column=1, sticky="ns", padx=(4, 8), pady=4)
+        sidebar = ttk.Frame(body, style="Workspace.TFrame")
+        sidebar.grid(row=0, column=1, sticky="nsew", padx=(6, 14), pady=(10, 0))
+        sidebar.columnconfigure(0, weight=1)
+        sidebar.rowconfigure(0, weight=1)
+        self.side_canvas = tk.Canvas(sidebar, width=1, height=1, bg=palette.WORKSPACE, highlightthickness=0)
+        self.side_canvas.grid(row=0, column=0, sticky="nsew")
+        scroll = ttk.Scrollbar(sidebar, orient="vertical", command=self.side_canvas.yview)
+        scroll.grid(row=0, column=1, sticky="ns")
+        self.side_canvas.configure(yscrollcommand=scroll.set)
+        side = ttk.Frame(self.side_canvas, style="Workspace.TFrame")
+        side_item = self.side_canvas.create_window(0, 0, window=side, anchor="nw")
+
+        def resize_sidebar(_event=None):
+            width, height = side.winfo_reqwidth(), side.winfo_reqheight()
+            self.side_canvas.configure(width=width, scrollregion=(0, 0, width, height))
+            if height > self.side_canvas.winfo_height():
+                scroll.grid()
+            else:
+                scroll.grid_remove()
+                self.side_canvas.yview_moveto(0)
+
+        def resize_sidebar_view(event):
+            self.side_canvas.itemconfigure(side_item, width=event.width)
+            resize_sidebar()
+
+        side.bind("<Configure>", resize_sidebar)
+        self.side_canvas.bind("<Configure>", resize_sidebar_view)
         self.controls = ControlsPanel(
             side,
             on_start=lambda: self._safe(self._start),
@@ -124,16 +167,19 @@ class MainWindow:
             on_reset=lambda: self._safe(self.playback.reset),
             on_seek=lambda step: self._safe(self.playback.seek, step))
         self.controls.pack(fill="x")
-        LegendPanel(side).pack(fill="x", pady=6)
+        self.details = ttk.Notebook(side)
+        self.details.pack(fill="x", pady=(10, 0))
         self.pipe_info = PipeInfoPanel(
-            side, on_connections=self._refresh_connections, on_chart=self._show_chart,
+            self.details, on_connections=self._refresh_connections, on_chart=self._show_chart,
         )
-        self.pipe_info.pack(fill="x")
+        self.details.add(self.pipe_info, text="Tubería")
+        self.details.add(LegendPanel(self.details), text="Leyenda")
+        root.after_idle(resize_sidebar)
 
         # --- barra de estado
         self.status_var = tk.StringVar()
         ttk.Label(root, textvariable=self.status_var, anchor="w", style="Status.TLabel").grid(
-            row=2, column=0, sticky="ew", pady=(6, 0))
+            row=3, column=0, sticky="ew", pady=(3, 0))
 
     def _open_excel(self) -> None:
         path = filedialog.askopenfilename(
@@ -148,6 +194,8 @@ class MainWindow:
             self._load(path)
 
     def _load(self, path) -> None:
+        self.network_var.set("Sin datos cargados")
+        self.summary.set_text("Seleccione un escenario después de cargar los datos.")
         self._close_compare()
         self.playback.clear()
         self._history, self._frame = None, None
@@ -172,12 +220,13 @@ class MainWindow:
             return
 
         dataset = self.app.dataset
+        self.network_var.set(f"{len(dataset.node_ids())} nodos  ·  {len(dataset.pipes)} tuberías")
         self.graph.set_network(self.app.layout, dataset.pipes, dataset.sources, dataset.sinks,
                                paths=self.app.paths)
         self.controls.set_scenarios(self.app.scenario_choices())
         self.summary.set_text("Seleccione un escenario y pulse «Iniciar».")
         self._on_state(PlaybackState.EMPTY)
-        warn = f" · {len(report.warnings)} aviso(s): pulse «Ver avisos de los datos»" if report.warnings else ""
+        warn = f" · {len(report.warnings)} aviso(s): pulse «Avisos de datos»" if report.warnings else ""
         self._status(f"Datos cargados: {len(dataset.pipes)} tuberías, {len(dataset.node_ids())} nodos, "
                      f"{len(dataset.sources)} fuentes, {len(dataset.sinks)} sumidero(s){warn}")
 
@@ -219,7 +268,7 @@ class MainWindow:
         self.controls.set_time(f"t = {step * self._step_min:g} min   (paso {step} de {last})")
         self.controls.set_position(step)
         self._refresh_pipe_info()
-        self._refresh_summary(step, frame)
+        self._refresh_summary(frame)
 
     def _on_state(self, state: PlaybackState) -> None:
         self.controls.apply_state(self.app.loaded, state)
@@ -232,20 +281,15 @@ class MainWindow:
         if state in messages:
             self._status(messages[state] + (f"  [{DEMO_NOTICE}]" if DEMO_MODE else ""))
 
-    def _refresh_summary(self, step: int, frame: Snapshot) -> None:
+    def _refresh_summary(self, frame: Snapshot) -> None:
         over = sum(1 for pct in frame.values() if classify(pct).key == "exceeded")
         worst_id, worst_pct = max(frame.items(), key=lambda item: (item[1], item[0]))
-        lines = [
-            f"Escenario: {self._scenario_label}",
-            f"Instante: t = {step * self._step_min:g} min (paso {step} de {self.playback.last_step})",
-            f"Tuberías sobre su capacidad (>100 %): {over} de {len(frame)}",
-            f"Mayor utilización ahora: {worst_id} ({worst_pct:.1f} %)",
-        ]
-        if frame.rainfall_m3 is not None:
-            lines.append(f"Descarga del intervalo: {frame.discharged_m3:.3f} m³")
-        if DEMO_MODE:
-            lines += ["", DEMO_NOTICE]
-        self.summary.set_text("\n".join(lines))
+        self.summary.show_metrics(
+            scenario=self._scenario_label,
+            overloads=f"{over} de {len(frame)}",
+            peak=f"{worst_id} · {worst_pct:.1f} %",
+            discharge=f"{frame.discharged_m3:.3f} m³" if frame.rainfall_m3 is not None else "—",
+        )
 
     def _refresh_actions(self) -> None:
         """Habilita «Exportar» solo con una simulación hecha y «Comparar» solo con datos cargados."""
@@ -286,6 +330,8 @@ class MainWindow:
 
     def _pipe_clicked(self, pipe_id: str | None) -> None:
         self.critical.select_pipe(pipe_id)
+        if pipe_id is not None:
+            self.details.select(self.pipe_info)
         self._refresh_connections()
         self._refresh_pipe_info()
 

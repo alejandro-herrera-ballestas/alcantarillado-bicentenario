@@ -17,16 +17,17 @@ from bicentenario.view.graph_canvas import GraphCanvas
 from bicentenario.view.minimap import MiniMap
 
 class GraphView(ttk.Frame):
-    MINIMAP_WIDTH, MINIMAP_HEIGHT = 190, 120
+    MINIMAP_WIDTH, MINIMAP_HEIGHT = 164, 100
 
     def __init__(self, parent, on_pipe_selected=None):
-        super().__init__(parent)
+        super().__init__(parent, padding=(9, 7, 9, 5))
         self.columnconfigure(0, weight=1)
         self.rowconfigure(1, weight=1)
 
         # --- barra de herramientas
         bar = ttk.Frame(self)
-        bar.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 4))
+        bar.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 6))
+        ttk.Label(bar, text="Grafo de la red", style="Section.TLabel").pack(side="left", padx=(0, 14))
         ttk.Button(bar, text="−", width=3, style="Tool.TButton",
                    command=lambda: self.graph.zoom_out()).pack(side="left")
         ttk.Button(bar, text="+", width=3, style="Tool.TButton",
@@ -34,16 +35,14 @@ class GraphView(ttk.Frame):
         ttk.Button(bar, text="Ajustar", style="Tool.TButton",
                    command=lambda: self.graph.fit()).pack(side="left", padx=(4, 8))
         self.zoom_var = tk.StringVar(value="Zoom 100 %")
-        ttk.Label(bar, textvariable=self.zoom_var, style="Muted.TLabel", width=11).pack(side="left")
+        ttk.Label(bar, textvariable=self.zoom_var, style="Chip.TLabel", width=11).pack(side="left")
         self.minimap_var = tk.BooleanVar(value=True)
         ttk.Checkbutton(bar, text="Minimapa", variable=self.minimap_var,
                         command=self._toggle_minimap).pack(side="left", padx=(8, 0))
-        ttk.Label(bar, text="Arrastre para mover · rueda del mouse para acercar o alejar",
-                  style="Muted.TLabel").pack(side="right")
 
         # --- plano y barras de desplazamiento
-        self.canvas = tk.Canvas(self, bg=palette.MINT, highlightthickness=1,
-                                highlightbackground=palette.SKY, highlightcolor=palette.SKY)
+        self.canvas = tk.Canvas(self, bg=palette.SHEET, highlightthickness=1,
+                                highlightbackground=palette.BORDER, highlightcolor=palette.SAPPHIRE)
         self.canvas.grid(row=1, column=0, sticky="nsew")
         self.vbar = ttk.Scrollbar(self, orient="vertical",
                                   command=lambda *args: self.graph.scroll("y", *args))
@@ -57,7 +56,7 @@ class GraphView(ttk.Frame):
         # --- minimapa (flota sobre la esquina inferior derecha del plano)
         self.minimap_canvas = tk.Canvas(
             self, width=self.MINIMAP_WIDTH, height=self.MINIMAP_HEIGHT, bg=palette.SHEET,
-            highlightthickness=1, highlightbackground=palette.SAPPHIRE, cursor="hand2")
+            highlightthickness=1, highlightbackground=palette.BORDER, cursor="hand2")
         self.minimap = MiniMap(self.minimap_canvas, self.graph, self.MINIMAP_WIDTH, self.MINIMAP_HEIGHT)
         self._toggle_minimap()
         self.graph.add_listener(self._on_graph_event)

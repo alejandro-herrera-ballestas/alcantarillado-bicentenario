@@ -1,19 +1,7 @@
-"""Estilo de toda la interfaz con la paleta turquesa y zafiro (ver ``palette.py``).
-
-``apply_theme(root)`` se llama una sola vez, al crear la ventana principal, antes de
-construir los paneles. Usa el tema «clam» de ttk porque es el que deja cambiar los
-colores de botones, tablas y barras en todos los sistemas operativos.
-
-Estilos propios (se usan con ``style="..."``):
-    Accent.TButton   botón principal (azul oscuro), por ejemplo «Iniciar»
-    Tool.TButton     botón pequeño de la barra del grafo (+, −, Ajustar)
-    Muted.TLabel     texto secundario
-    Status.TLabel    barra de estado
-"""
+"""Estilos compartidos por los paneles, las tablas y las ventanas auxiliares."""
 
 from __future__ import annotations
 
-import tkinter as tk
 from tkinter import font as tkfont
 from tkinter import ttk
 
@@ -22,91 +10,100 @@ from bicentenario.view import palette as p
 
 def apply_theme(root) -> ttk.Style:
     style = ttk.Style(root)
-    try:
+    if "clam" in style.theme_names():
         style.theme_use("clam")
-    except tk.TclError:                 # sin el tema clam se queda con el del sistema
-        pass
-    root.configure(background=p.MINT)
+    root.configure(background=p.WORKSPACE)
+
+    families = tkfont.families(root)
+    default = tkfont.nametofont("TkDefaultFont", root=root)
+    family = p.FONT_FAMILY if p.FONT_FAMILY in families else default.actual("family")
     for name in ("TkDefaultFont", "TkTextFont", "TkMenuFont", "TkHeadingFont"):
-        try:
-            tkfont.nametofont(name).configure(size=9)
-        except tk.TclError:
-            pass
-    try:
-        bold = tkfont.nametofont("TkDefaultFont").copy()
-        bold.configure(weight="bold")
-        # Tk borra una fuente con nombre cuando el objeto Font se destruye: se guarda en la ventana
-        # para que siga existiendo mientras la ventana esté abierta.
-        root._bold_font = bold
-    except tk.TclError:
-        bold = None
+        tkfont.nametofont(name, root=root).configure(family=family, size=10)
+    bold = (family, 10, "bold")
+    line_height = default.metrics("linespace")
 
-    # --- base
-    style.configure(".", background=p.MINT, foreground=p.NAVY, fieldbackground=p.WHITE,
-                    bordercolor=p.SKY, lightcolor=p.MINT, darkcolor=p.MINT,
-                    troughcolor=p.AQUA, focuscolor=p.SKY, selectbackground=p.SAPPHIRE,
-                    selectforeground=p.WHITE)
-    style.configure("TFrame", background=p.MINT)
-    style.configure("TLabel", background=p.MINT, foreground=p.NAVY)
-    style.configure("Muted.TLabel", background=p.MINT, foreground=p.MUTED)
-    style.configure("Status.TLabel", background=p.AQUA, foreground=p.NAVY, padding=(8, 3))
-    style.configure("TLabelframe", background=p.MINT, bordercolor=p.SKY, relief="solid",
-                    lightcolor=p.MINT, darkcolor=p.MINT)
-    label_font = {"font": bold} if bold is not None else {}
-    style.configure("TLabelframe.Label", background=p.MINT, foreground=p.NAVY, **label_font)
+    style.configure(".", background=p.WHITE, foreground=p.INK, fieldbackground=p.WHITE,
+                    bordercolor=p.BORDER, lightcolor=p.WHITE, darkcolor=p.WHITE,
+                    focuscolor=p.SAPPHIRE, selectbackground=p.SAPPHIRE, selectforeground=p.WHITE)
+    style.configure("TFrame", background=p.WHITE)
+    style.configure("Workspace.TFrame", background=p.WORKSPACE)
+    style.configure("Header.TFrame", background=p.HEADER)
+    style.configure("Toolbar.TFrame", background=p.WHITE)
+    style.configure("TLabel", background=p.WHITE, foreground=p.INK)
+    style.configure("Muted.TLabel", background=p.WHITE, foreground=p.MUTED)
+    style.configure("Section.TLabel", background=p.WHITE, foreground=p.INK, font=bold)
+    style.configure("Title.TLabel", background=p.HEADER, foreground=p.WHITE,
+                    font=(family, 19, "bold"))
+    style.configure("HeaderMeta.TLabel", background=p.HEADER, foreground=p.HEADER_MUTED)
+    style.configure("Metric.TLabel", background=p.WHITE, foreground=p.INK,
+                    font=(family, 16, "bold"))
+    style.configure("Warning.Metric.TLabel", foreground=p.WARNING)
+    style.configure("Chip.TLabel", foreground=p.PRIMARY, background=p.WASH,
+                    padding=(8, 4), font=bold)
+    style.configure("Status.TLabel", background=p.WORKSPACE, foreground=p.MUTED, padding=(16, 5))
+    style.configure("TLabelframe", background=p.WHITE, bordercolor=p.BORDER, borderwidth=1,
+                    relief="solid", lightcolor=p.WHITE, darkcolor=p.WHITE)
+    style.configure("TLabelframe.Label", background=p.WHITE, foreground=p.INK, font=bold)
+    style.configure("TNotebook", background=p.WORKSPACE, bordercolor=p.BORDER, tabmargins=(0, 0, 0, 0))
+    style.configure("TNotebook.Tab", background=p.WORKSPACE, foreground=p.MUTED,
+                    padding=(14, 6), font=bold)
+    style.map("TNotebook.Tab", background=[("selected", p.WHITE), ("active", p.HOVER)],
+              foreground=[("selected", p.PRIMARY)])
 
-    # --- botones
-    for name, base, hover, pressed, pad in (
-            ("TButton", p.SAPPHIRE, p.HOVER, p.NAVY, (12, 5)),
-            ("Accent.TButton", p.NAVY, p.HOVER_DARK, p.SAPPHIRE, (12, 5)),
-            ("Tool.TButton", p.AQUA, p.SKY, p.SAPPHIRE, (8, 3))):
-        text = p.NAVY if name == "Tool.TButton" else p.WHITE
-        style.configure(name, background=base, foreground=text, bordercolor=base, lightcolor=base,
-                        darkcolor=base, focuscolor=p.AQUA, padding=pad, relief="flat")
-        style.map(name,
-                  background=[("disabled", p.DISABLED_BG), ("pressed", pressed), ("active", hover)],
-                  lightcolor=[("disabled", p.DISABLED_BG), ("pressed", pressed), ("active", hover)],
-                  darkcolor=[("disabled", p.DISABLED_BG), ("pressed", pressed), ("active", hover)],
-                  bordercolor=[("disabled", p.DISABLED_BG)],
-                  foreground=[("disabled", p.DISABLED_FG)]
-                  + ([("pressed", p.WHITE)] if name == "Tool.TButton" else []))
-    style.configure("TCheckbutton", background=p.MINT, foreground=p.NAVY)
-    style.map("TCheckbutton", background=[("active", p.MINT)], foreground=[("disabled", p.DISABLED_FG)])
+    for name, base, foreground, hover, pressed, border, padding in (
+        ("TButton", p.SHEET, p.INK, p.HOVER, p.WASH, p.BORDER, (10, 5)),
+        ("Accent.TButton", p.PRIMARY, p.WHITE, p.HOVER_DARK, p.HEADER, p.PRIMARY, (12, 5)),
+        ("Tool.TButton", p.SHEET, p.INK, p.HOVER, p.WASH, p.BORDER, (7, 4)),
+    ):
+        style.configure(name, background=base, foreground=foreground, bordercolor=border,
+                        lightcolor=base, darkcolor=base, relief="flat", padding=padding)
+        background = [("disabled", p.DISABLED_BG), ("pressed", pressed), ("active", hover)]
+        style.map(name, background=background, lightcolor=background, darkcolor=background,
+                  bordercolor=[("focus", p.SAPPHIRE), ("disabled", p.BORDER)],
+                  foreground=[("disabled", p.DISABLED_FG)])
+    style.configure("TCheckbutton", background=p.WHITE, foreground=p.INK)
+    style.map("TCheckbutton", background=[("active", p.WHITE)],
+              indicatorcolor=[("selected", p.PRIMARY)], foreground=[("disabled", p.DISABLED_FG)])
 
-    # --- campos de texto y lista desplegable
-    style.configure("TEntry", fieldbackground=p.WHITE, foreground=p.NAVY, bordercolor=p.SKY,
-                    lightcolor=p.WHITE, darkcolor=p.WHITE, padding=3)
-    style.map("TEntry", bordercolor=[("focus", p.SAPPHIRE)],
-              fieldbackground=[("disabled", p.FIELD_DISABLED)], foreground=[("disabled", p.DISABLED_FG)])
-    style.configure("TCombobox", fieldbackground=p.WHITE, background=p.AQUA, foreground=p.NAVY,
-                    arrowcolor=p.NAVY, bordercolor=p.SKY, lightcolor=p.WHITE, darkcolor=p.WHITE,
-                    padding=3)
+    style.configure("TEntry", padding=(6, 4))
+    style.map("TEntry", bordercolor=[("focus", p.SAPPHIRE)], fieldbackground=[("disabled", p.FIELD_DISABLED)])
+    style.configure("TCombobox", background=p.SHEET, arrowcolor=p.INK, padding=(6, 4))
     style.map("TCombobox", fieldbackground=[("disabled", p.FIELD_DISABLED), ("readonly", p.WHITE)],
+              selectbackground=[("readonly", p.WHITE)], selectforeground=[("readonly", p.INK)],
               foreground=[("disabled", p.DISABLED_FG)], bordercolor=[("focus", p.SAPPHIRE)],
-              background=[("active", p.SKY), ("disabled", p.DISABLED_BG)],
-              arrowcolor=[("disabled", p.DISABLED_FG)])
+              background=[("active", p.HOVER), ("disabled", p.DISABLED_BG)])
     root.option_add("*TCombobox*Listbox.background", p.WHITE)
-    root.option_add("*TCombobox*Listbox.foreground", p.NAVY)
+    root.option_add("*TCombobox*Listbox.foreground", p.INK)
     root.option_add("*TCombobox*Listbox.selectBackground", p.SAPPHIRE)
     root.option_add("*TCombobox*Listbox.selectForeground", p.WHITE)
 
-    # --- barra deslizante del tiempo y barras de desplazamiento
-    style.configure("Horizontal.TScale", background=p.MINT, troughcolor=p.AQUA, bordercolor=p.SAPPHIRE,
-                    lightcolor=p.MINT, darkcolor=p.MINT)
+    style.configure("Horizontal.TScale", background=p.PRIMARY, troughcolor=p.GRID_MAJOR,
+                    bordercolor=p.BORDER, lightcolor=p.PRIMARY, darkcolor=p.PRIMARY,
+                    sliderlength=16, sliderthickness=13)
+    style.map("Horizontal.TScale", background=[("active", p.HOVER_DARK)])
     for orient in ("Vertical", "Horizontal"):
         name = f"{orient}.TScrollbar"
-        style.configure(name, background=p.SKY, troughcolor=p.MINT, bordercolor=p.MINT,
-                        lightcolor=p.SKY, darkcolor=p.SKY, arrowcolor=p.NAVY)
-        style.map(name, background=[("active", p.SAPPHIRE), ("disabled", p.DISABLED_BG)],
-                  lightcolor=[("active", p.SAPPHIRE)], darkcolor=[("active", p.SAPPHIRE)])
+        style.configure(name, background=p.BORDER, troughcolor=p.SHEET, bordercolor=p.SHEET,
+                        lightcolor=p.BORDER, darkcolor=p.BORDER, arrowcolor=p.MUTED, arrowsize=11)
+        style.map(name, background=[("active", p.SKY)])
 
-    # --- tablas
-    style.configure("Treeview", background=p.WHITE, fieldbackground=p.WHITE, foreground=p.NAVY,
-                    bordercolor=p.SKY, lightcolor=p.WHITE, darkcolor=p.WHITE, rowheight=22)
+    style.configure("Treeview", rowheight=line_height + 9, borderwidth=1, relief="flat")
     style.map("Treeview", background=[("selected", p.SAPPHIRE)], foreground=[("selected", p.WHITE)])
-    heading_font = {"font": bold} if bold is not None else {}
-    style.configure("Treeview.Heading", background=p.SAPPHIRE, foreground=p.WHITE, relief="flat",
-                    bordercolor=p.SAPPHIRE, lightcolor=p.SAPPHIRE, darkcolor=p.SAPPHIRE,
-                    padding=(6, 4), **heading_font)
-    style.map("Treeview.Heading", background=[("active", p.NAVY)])
+    style.configure("Treeview.Heading", background=p.SHEET, foreground=p.INK, relief="flat",
+                    bordercolor=p.BORDER, lightcolor=p.SHEET, darkcolor=p.SHEET,
+                    padding=(7, 6), font=bold)
+    style.map("Treeview.Heading", background=[("active", p.HOVER)])
     return style
+
+
+def style_result_rows(tree) -> None:
+    """Da contraste a las filas y destaca los umbrales altos sin llenar la tabla de color."""
+    tree.tag_configure("alternate", background=p.ALTER_ROW)
+    tree.tag_configure("near", foreground=p.WARNING)
+    tree.tag_configure("exceeded", foreground=p.WARNING, background=p.WARNING_SURFACE)
+
+
+def result_row_tags(index: int, level: str) -> tuple[str, ...]:
+    if level == "exceeded":
+        return (level,)
+    return (("alternate", level) if index % 2 else (level,))

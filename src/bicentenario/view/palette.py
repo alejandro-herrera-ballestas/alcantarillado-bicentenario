@@ -1,23 +1,32 @@
-"""Paleta de colores de la interfaz
-"""
+"""Colores del escritorio, el grafo y las ventanas de resultados."""
 
-# paleta base
-MINT = "#E3F6F5"        # fondo general
-AQUA = "#A7E0DB"        # acentos claros: barra de estado, fondo de lo deshabilitado
-SKY = "#5FB0C9"         # bordes, tuberías sin dato
-SAPPHIRE = "#3E6D9C"    # botones, encabezados de tabla, nodos
-NAVY = "#2A2F63"        # texto, fuentes, sumidero, selección
-
-# derivados
-WHITE = "#FFFFFF"
-SHEET = "#F7FCFC"           # papel del plano del grafo
-GRID_MINOR = "#DCF1EF"      # cuadrícula
-GRID_MAJOR = "#B9E3DF"      # cuadrícula cada 5 cuadros
-MUTED = "#566086"           # texto secundario
-UPSTREAM = "#3164C3"
-DOWNSTREAM = "#8B4BC0"
-HOVER = "#4A80B3"           # botón secundario
-HOVER_DARK = "#3B4180"      # botón principal
-DISABLED_BG = "#CDE9E6"
-DISABLED_FG = "#7C8CA8"
-FIELD_DISABLED = "#EAF5F4"
+MINT = "#E3F6F5"
+WORKSPACE = "#EDF3F7"  # fondo del escritorio
+WHITE = "#FFFFFF"      # superficie de los paneles
+SHEET = "#F8FBFD"      # superficie de dibujo
+AQUA = "#A7E0DB"
+WASH = "#E4F3F7"       # acento suave
+SKY = "#5FB0C9"        # tramos sin simulación
+BORDER = "#CCD9E4"
+NAVY = "#2A2F63"
+INK = "#142B40"
+HEADER = "#10273A"
+HEADER_MUTED = "#C0D4E1"
+PRIMARY = "#0A6278"
+HOVER = "#E9F2F8"
+HOVER_DARK = "#084E61"
+SAPPHIRE = "#3E6D9C"
+MUTED = "#4F6579"
+UPSTREAM = "#315FC5"
+DOWNSTREAM = "#8545AF"
+DISABLED_BG = "#E9EFF4"
+DISABLED_FG = "#617488"
+FIELD_DISABLED = "#F1F5F8"
+GRID_MINOR = "#E7EFF5"
+GRID_MAJOR = "#D3E0EA"
+ALTER_ROW = "#F3F7FA"
+WARNING = "#8B3729"
+WARNING_SURFACE = "#FFF0EC"
+PLOT_TRANSPORT = "#1E774E"
+PLOT_CAPACITY = "#9E3743"
+FONT_FAMILY = "Segoe UI"

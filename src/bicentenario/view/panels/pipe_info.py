@@ -19,7 +19,7 @@ _FIELDS = (
 )
 
 
-class PipeInfoPanel(ttk.LabelFrame):
+class PipeInfoPanel(ttk.Frame):
     # Dos columnas de datos para que el panel sea bajito y quepa en pantallas chicas.
     _LAYOUT = (
         ("id", "nodes"), ("length", "diameter"), ("roughness", "slope"),
@@ -27,19 +27,20 @@ class PipeInfoPanel(ttk.LabelFrame):
     )
 
     def __init__(self, parent, *, on_connections, on_chart):
-        super().__init__(parent, text="Tubería seleccionada", padding=6)
+        super().__init__(parent, padding=(12, 6))
         labels = dict(_FIELDS)
         self._vars = {key: tk.StringVar(value="—") for key, _ in _FIELDS}
         for row, pair in enumerate(self._LAYOUT):
             for col, key in enumerate(pair):
-                ttk.Label(self, text=f"{labels[key]}:").grid(
-                    row=row, column=2 * col, sticky="w", padx=(0 if col == 0 else 16, 4))
-                ttk.Label(self, textvariable=self._vars[key]).grid(row=row, column=2 * col + 1, sticky="w")
+                ttk.Label(self, text=labels[key], style="Muted.TLabel").grid(
+                    row=row, column=2 * col, sticky="w", padx=(0 if col == 0 else 11, 5), pady=1)
+                ttk.Label(self, textvariable=self._vars[key], style="Section.TLabel" if row == 0 else "TLabel").grid(
+                    row=row, column=2 * col + 1, sticky="w")
         row = len(self._LAYOUT)
-        ttk.Label(self, text=f"{labels['util']}:").grid(row=row, column=0, sticky="w", padx=(0, 4))
+        ttk.Label(self, text=labels["util"], style="Muted.TLabel").grid(row=row, column=0, sticky="w", padx=(0, 4))
         ttk.Label(self, textvariable=self._vars["util"]).grid(row=row, column=1, columnspan=3, sticky="w")
-        self._chip = tk.Label(self, bg=NO_DATA_COLOR, width=3, relief="solid", borderwidth=1, highlightthickness=0)
-        self._chip.grid(row=row, column=4, sticky="e")
+        self._chip = tk.Frame(self, bg=NO_DATA_COLOR, width=12, height=12)
+        self._chip.grid(row=row, column=4, sticky="e", padx=(6, 0))
         actions = ttk.Frame(self)
         actions.grid(row=row + 1, column=0, columnspan=5, sticky="ew", pady=(6, 0))
         self.show_connections = tk.BooleanVar(value=False)

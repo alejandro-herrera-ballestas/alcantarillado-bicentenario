@@ -26,7 +26,7 @@ SINK_FILL = palette.NAVY
 NODE_FILL, NODE_OUTLINE = palette.WHITE, palette.SAPPHIRE
 TEXT_COLOR = palette.NAVY
 HALO_COLOR = palette.NAVY
-FONT_FAMILY = "Helvetica"
+FONT_FAMILY = palette.FONT_FAMILY
 
 
 class GraphCanvas:
@@ -263,9 +263,9 @@ class GraphCanvas:
             for pipe_id, points in routes.items():
                 x, y = self._label_anchor(points)
                 canvas.create_text(x, y - 11 * scale, text=pipe_id, fill=palette.MUTED,
-                                   font=(FONT_FAMILY, max(7, round(8 * scale))), tags=("label",))
+                                   font=(FONT_FAMILY, max(8, round(9 * scale))), tags=("label",))
 
-        font = (FONT_FAMILY, max(7, round(9 * scale)), "bold")
+        font = (FONT_FAMILY, max(8, round(10 * scale)), "bold")
         for node, position in self._layout.items():
             x, y = self.view.to_screen(*self._world_xy(position))
             if node in self._sinks:
@@ -287,7 +287,7 @@ class GraphCanvas:
         canvas, view = self.canvas, self.view
         x0, y0 = view.to_screen(0, 0)
         x1, y1 = view.to_screen(view.world_w, view.world_h)
-        canvas.create_rectangle(x0, y0, x1, y1, fill=palette.SHEET, outline=palette.SKY,
+        canvas.create_rectangle(x0, y0, x1, y1, fill=palette.SHEET, outline=palette.BORDER,
                                 width=1, tags=("sheet",))
         minor_visible = self.GRID * view.zoom >= 9          # si son muy chicos, solo las marcadas
         for axis, size in (("x", view.world_w), ("y", view.world_h)):
@@ -342,7 +342,8 @@ class GraphCanvas:
     # ------------------------------------------------------------- geometría
     def _size(self) -> tuple[int, int]:
         # Antes de mostrarse, Tk informa tamaño 1x1: se usa un mínimo razonable.
-        return max(int(self.canvas.winfo_width()), 300), max(int(self.canvas.winfo_height()), 200)
+        width, height = int(self.canvas.winfo_width()), int(self.canvas.winfo_height())
+        return (width if width > 1 else 300, height if height > 1 else 200)
 
     def _world_route(self, pipe_id: str):
         """Puntos de la tubería en el plano (inicio, puntos intermedios, fin) o ``None``."""

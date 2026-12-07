@@ -6,12 +6,12 @@ import tkinter as tk
 from tkinter import ttk
 
 from bicentenario.model.algorithms.critical_pipes import CriticalPipe
-from bicentenario.view.color_scale import LEVELS
+from bicentenario.view.theme import result_row_tags, style_result_rows
 
 
 class CriticalTable(ttk.LabelFrame):
     def __init__(self, parent, on_select, on_peak):
-        super().__init__(parent, text="Picos de utilización del escenario", padding=6)
+        super().__init__(parent, text="Picos de utilización", padding=(10, 7))
         self._on_select = on_select
         self._on_peak = on_peak
         self._rows: dict[str, CriticalPipe] = {}
@@ -30,16 +30,14 @@ class CriticalTable(ttk.LabelFrame):
         self.peak_btn.pack(side="right")
 
         self.tree = ttk.Treeview(self, columns=("pipe", "pct", "minute", "state"),
-                                 show="headings", height=5, selectmode="browse")
+                                 show="headings", height=4, selectmode="browse")
         for column, heading, width in (
-            ("pipe", "Tubería", 56), ("pct", "Máx. (%)", 85),
-            ("minute", "Min. pico", 72), ("state", "Estado", 158),
+            ("pipe", "Tubería", 56), ("pct", "Máx. (%)", 76),
+            ("minute", "Min. pico", 70), ("state", "Estado", 143),
         ):
             self.tree.heading(column, text=heading)
             self.tree.column(column, width=width, anchor="w")
-        for level in LEVELS:
-            self.tree.tag_configure(level.key, background=level.color,
-                                    foreground="white" if level.key in ("near", "exceeded") else "black")
+        style_result_rows(self.tree)
         scroll = ttk.Scrollbar(self, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=scroll.set)
         self.tree.grid(row=1, column=0, sticky="nsew")
@@ -55,14 +53,14 @@ class CriticalTable(ttk.LabelFrame):
 
     def _render_rows(self) -> None:
         self.tree.delete(*self.tree.get_children())
-        for row in self._rows.values():
-            if not self.only_overloads.get() or row.overloaded:
-                self.tree.insert(
-                    "", "end", iid=row.pipe_id,
-                    values=(row.pipe_id, f"{row.max_utilization_pct:.2f}",
-                            f"{row.peak_step * self._step_min:g}", row.label),
-                    tags=(row.level,),
-                )
+        visible = (row for row in self._rows.values() if not self.only_overloads.get() or row.overloaded)
+        for index, row in enumerate(visible):
+            self.tree.insert(
+                "", "end", iid=row.pipe_id,
+                values=(row.pipe_id, f"{row.max_utilization_pct:.2f}",
+                        f"{row.peak_step * self._step_min:g}", row.label),
+                tags=result_row_tags(index, row.level),
+            )
         self.select_pipe(self._active_pipe)
 
     def select_pipe(self, pipe_id: str | None) -> None:

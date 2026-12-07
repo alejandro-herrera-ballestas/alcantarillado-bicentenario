@@ -10,7 +10,7 @@ from bicentenario.controller.simulation_controller import PlaybackState
 
 class ControlsPanel(ttk.LabelFrame):
     def __init__(self, parent, *, on_start, on_pause, on_resume, on_reset, on_seek):
-        super().__init__(parent, text="Simulación", padding=6)
+        super().__init__(parent, text="Simulación", padding=(12, 7, 12, 8))
         self._on_seek = on_seek
         self._scenario_ids: list[str] = []
         self._shown_step = 0
@@ -20,13 +20,14 @@ class ControlsPanel(ttk.LabelFrame):
         self.duration_var = tk.StringVar(value="60")
         self.step_var = tk.StringVar(value="1")
         self.time_var = tk.StringVar(value="t = 0 min")
+        self.position_var = tk.DoubleVar(value=0)
 
         self.columnconfigure(1, weight=1)
         self.columnconfigure(3, weight=1)
-        ttk.Label(self, text="Escenario de lluvia:").grid(row=0, column=0, columnspan=4, sticky="w")
+        ttk.Label(self, text="Escenario", style="Muted.TLabel").grid(row=0, column=0, sticky="w", padx=(0, 8))
         self.scenario_box = ttk.Combobox(self, textvariable=self.scenario_var,
-                                         state="readonly", width=36)
-        self.scenario_box.grid(row=1, column=0, columnspan=4, sticky="ew", pady=(0, 6))
+                                         state="readonly", width=28)
+        self.scenario_box.grid(row=0, column=1, columnspan=3, sticky="ew", pady=(0, 6))
 
         # Duración e intervalo en la misma fila (ahorra altura)
         ttk.Label(self, text="Duración (min):").grid(row=2, column=0, sticky="w")
@@ -46,12 +47,10 @@ class ControlsPanel(ttk.LabelFrame):
             buttons.columnconfigure(i, weight=1)
             button.grid(row=0, column=i, padx=2, sticky="ew")
 
-        ttk.Label(self, textvariable=self.time_var).grid(row=4, column=0, columnspan=4, sticky="w")
-        self.slider = ttk.Scale(self, from_=0, to=1, orient="horizontal", command=self._slider_moved)
+        ttk.Label(self, textvariable=self.time_var, style="Chip.TLabel").grid(row=4, column=0, columnspan=4, sticky="w")
+        self.slider = ttk.Scale(self, from_=0, to=1, orient="horizontal",
+                                variable=self.position_var, command=self._slider_moved)
         self.slider.grid(row=5, column=0, columnspan=4, sticky="ew", pady=(2, 0))
-        ttk.Label(self, text="Arrastre la barra (en pausa) para ver instantes anteriores.",
-                  style="Muted.TLabel").grid(row=6, column=0, columnspan=4, sticky="w")
-
         self.apply_state(False, PlaybackState.EMPTY)
 
     #  lectura
@@ -79,7 +78,7 @@ class ControlsPanel(ttk.LabelFrame):
         self._shown_step = step
         self._programmatic = True
         try:
-            self.slider.set(step)
+            self.position_var.set(step)
         finally:
             self._programmatic = False
 

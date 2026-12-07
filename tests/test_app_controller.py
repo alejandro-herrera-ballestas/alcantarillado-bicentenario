@@ -290,6 +290,8 @@ def test_search_enables_peak_even_when_the_pipe_is_filtered_out():
         window.controls.scenario_box.current(1)
         window.controls.duration_var.set("120")
         window._start()
+        window.controls.set_position(12)
+        assert window.controls.slider.get() == 12
         window.playback.pause()
         window.playback.seek(120)
         assert window.critical.peak_btn.instate(["disabled"])

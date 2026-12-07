@@ -13,7 +13,8 @@ from typing import Callable
 
 from bicentenario.errors import BicentenarioError
 from bicentenario.view import palette
-from bicentenario.view.color_scale import LEVELS, classify
+from bicentenario.view.color_scale import classify
+from bicentenario.view.theme import result_row_tags, style_result_rows
 
 
 class CompareDialog(tk.Toplevel):
@@ -24,8 +25,8 @@ class CompareDialog(tk.Toplevel):
         self._on_compare = on_compare
         self._on_close = on_close
         self.title("Comparar escenarios")
-        self.configure(background=palette.MINT)
-        self.geometry("760x560")
+        self.configure(background=palette.WORKSPACE)
+        self.geometry("820x610")
         self.minsize(640, 420)
         self.transient(parent)
         self.protocol("WM_DELETE_WINDOW", self.close)
@@ -40,7 +41,7 @@ class CompareDialog(tk.Toplevel):
             self.var_b.set(texts[-1])
 
         # elección de escenarios
-        top = ttk.Frame(self, padding=(10, 10, 10, 4))
+        top = ttk.Frame(self, padding=(16, 14, 16, 8))
         top.grid(row=0, column=0, sticky="ew")
         top.columnconfigure(1, weight=1)
         ttk.Label(top, text="Escenario A:").grid(row=0, column=0, sticky="w")
@@ -49,7 +50,7 @@ class CompareDialog(tk.Toplevel):
         ttk.Label(top, text="Escenario B:").grid(row=1, column=0, sticky="w")
         self.box_b = ttk.Combobox(top, textvariable=self.var_b, values=texts, state="readonly", width=40)
         self.box_b.grid(row=1, column=1, sticky="ew", padx=6, pady=2)
-        self.compare_btn = ttk.Button(top, text="Comparar", command=self._compare)
+        self.compare_btn = ttk.Button(top, text="Comparar", command=self._compare, style="Accent.TButton")
         self.compare_btn.grid(row=0, column=2, rowspan=2, padx=(6, 0), sticky="ns")
         ttk.Label(top, text=f"{params_text}  (tomados de la ventana principal al abrir esta ventana)",
                   style="Muted.TLabel").grid(
@@ -57,8 +58,12 @@ class CompareDialog(tk.Toplevel):
 
         # resumen
         self.summary_var = tk.StringVar(value="Elija dos escenarios distintos y pulse «Comparar».")
-        ttk.Label(self, textvariable=self.summary_var, wraplength=720, justify="left",
-                  padding=(10, 4)).grid(row=1, column=0, sticky="ew")
+        summary = ttk.LabelFrame(self, text="Resultados de la comparación", padding=(12, 8))
+        summary.grid(row=1, column=0, sticky="ew", padx=12, pady=8)
+        summary.columnconfigure(0, weight=1)
+        result_label = ttk.Label(summary, textvariable=self.summary_var, wraplength=720, justify="left")
+        result_label.grid(row=0, column=0, sticky="ew")
+        summary.bind("<Configure>", lambda event: result_label.configure(wraplength=max(280, event.width - 28)))
 
         # tabla
         middle = ttk.Frame(self, padding=(10, 0))
@@ -70,9 +75,7 @@ class CompareDialog(tk.Toplevel):
                                        ("b", "Escenario B (%)", 150), ("delta", "Diferencia B − A (pp)", 170)):
             self.tree.heading(column, text=heading)
             self.tree.column(column, width=width, anchor="e" if column != "pipe" else "w")
-        for level in LEVELS:                            # el color es el del escenario B
-            self.tree.tag_configure(level.key, background=level.color,
-                                    foreground="white" if level.key in ("near", "exceeded") else "black")
+        style_result_rows(self.tree)
         scroll = ttk.Scrollbar(middle, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=scroll.set)
         self.tree.grid(row=0, column=0, sticky="nsew")
@@ -82,7 +85,7 @@ class CompareDialog(tk.Toplevel):
         bottom.grid(row=3, column=0, sticky="ew")
         bottom.columnconfigure(0, weight=1)
         ttk.Label(bottom, text="Utilización máxima de cada tubería durante toda la simulación. "
-                               "Orden: mayor diferencia primero. El color es el del escenario B.",
+                               "La tabla destaca las tuberías sobrecargadas en el escenario B.",
                   wraplength=560, style="Muted.TLabel").grid(row=0, column=0, sticky="w")
         ttk.Button(bottom, text="Cerrar", command=self.close).grid(row=0, column=1, sticky="e")
 
@@ -116,10 +119,10 @@ class CompareDialog(tk.Toplevel):
             ))
         self.summary_var.set("\n".join(lines))
         self.tree.delete(*self.tree.get_children())
-        for pipe_id, a_pct, b_pct, delta in result.to_rows():
+        for index, (pipe_id, a_pct, b_pct, delta) in enumerate(result.to_rows()):
             self.tree.insert("", "end", iid=pipe_id,
                              values=(pipe_id, f"{a_pct:.1f}", f"{b_pct:.1f}", f"{delta:+.1f}"),
-                             tags=(classify(b_pct).key,))
+                             tags=result_row_tags(index, classify(b_pct).key))
 
     def close(self) -> None:
         if self._on_close is not None:
