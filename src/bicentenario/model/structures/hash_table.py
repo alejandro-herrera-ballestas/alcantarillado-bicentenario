@@ -1,13 +1,3 @@
-"""Tabla hash con encadenamiento separado, implementada por los estudiantes.
-
-Python ya trae ``dict`` (una tabla hash en C), pero la guía exige implementar
-las estructuras centrales. Aquí los cubos son :class:`LinkedList` propias.
-
-El hash de cadenas es **propio y determinista** (FNV-1a de 32 bits) en lugar
-del ``hash()`` de Python, que está aleatorizado por proceso. Así el orden de
-iteración no cambia entre ejecuciones y se respeta el supuesto S6
-(determinismo) de Persona B.
-"""
 
 from __future__ import annotations
 
@@ -23,7 +13,7 @@ __all__ = ["HashTable"]
 
 
 def _hash_key(key: object) -> int:
-    """Hash determinista de 32 bits para claves (cadenas FNV-1a)."""
+
     if isinstance(key, str):
         value = 2166136261
         for character in key:
@@ -40,12 +30,6 @@ def _hash_key(key: object) -> int:
 
 
 class HashTable(Generic[K, V]):
-    """Tabla hash con *separate chaining* y redimensionado automático.
-
-    Complejidad promedio O(1) para ``put``/``get``/``remove``; O(n) para
-    ``items``. Expone una API parecida a ``dict`` para interoperar con el
-    resto del proyecto sin adaptadores.
-    """
 
     __slots__ = ("_buckets", "_size", "_max_load")
 

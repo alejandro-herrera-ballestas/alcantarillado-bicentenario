@@ -1,8 +1,3 @@
-"""Pila (LIFO) implementada con nodos enlazados (Parte A).
-
-Se usa en el DFS, en la reconstrucción de caminos y en la detección de ciclos.
-No se delega en ``list``: la pila es una estructura central del proyecto.
-"""
 
 from __future__ import annotations
 
@@ -16,7 +11,6 @@ __all__ = ["Stack"]
 
 
 class Stack(Generic[T]):
-    """Pila con operaciones O(1) en la cima."""
 
     __slots__ = ("_top", "_size")
 

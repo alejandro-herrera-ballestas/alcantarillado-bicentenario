@@ -1,0 +1,531 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Threading.Tasks;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+[Serializable] internal class BridgeReply { public string error; public string summary; }
+[Serializable] internal class PointData
+{
+    public float x, y, z;
+    internal Vector3 Vector => new Vector3(x, y, z);
+}
+[Serializable] internal class NodeData : PointData { public string id; public bool source, sink; }
+[Serializable] internal class PipeData
+{
+    public string id, from_node, to_node;
+    public float diameter_m, length_m, roughness_n, slope, qmax;
+    public PointData[] points;
+}
+[Serializable] internal class ScenarioData { public string id, condition; public float intensity_mm_h; }
+[Serializable] internal class LegendData { public string range, label, color; }
+[Serializable] internal class NetworkData : BridgeReply
+{
+    public int schema;
+    public bool provisional;
+    public string warnings;
+    public NodeData[] nodes;
+    public PipeData[] pipes;
+    public ScenarioData[] scenarios;
+    public LegendData[] legend;
+}
+[Serializable] internal class PipeFrame { public string id; public float utilization, offered_m3_s, depth_fraction, spill_strength; }
+[Serializable] internal class NodeFrame { public string id; public float depth_fraction, spill_strength; }
+[Serializable] internal class FrameData { public float time_min; public PipeFrame[] pipes; public NodeFrame[] nodes; }
+[Serializable] internal class RunData : BridgeReply { public ScenarioData scenario; public FrameData[] frames; }
+[Serializable] internal class ComparisonRow { public string pipe_id; public float a_pct, b_pct; }
+[Serializable] internal class ComparisonData : BridgeReply { public ComparisonRow[] rows; }
+
+internal sealed class BicentenarioViewer : MonoBehaviour
+{
+    private enum Panel { Simulation, Data, Comparison }
+
+    private string root, dataset, loadedDataset, reportFolder;
+    private string duration = "60", interval = "1", runDuration, runInterval, query = "";
+    private string comparisonA, comparisonB, comparisonDuration, comparisonInterval;
+    private string status = "", selected;
+    private NetworkData data;
+    private NetworkScene model;
+    private RunData run;
+    private ComparisonData comparison;
+    private Dictionary<string, PipeData> pipes;
+    private Color[] palette;
+    private Dictionary<string, float> peaks = new Dictionary<string, float>();
+    private Camera viewerCamera;
+    private Panel panel;
+    private Vector2 scroll;
+    private Vector3 focus;
+    private float yaw = 26, pitch = 51, zoom = 91, lastTick;
+    private int step, scenario = 1, other = 4;
+    private bool moving, busy, surface, minimap = true;
+    private float SidebarWidth => Mathf.Min(374, Screen.width * .43f);
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+    private static void Boot()
+    {
+        if (!FindFirstObjectByType<BicentenarioViewer>())
+            new GameObject("Bicentenario · Visor 3D").AddComponent<BicentenarioViewer>();
+    }
+
+    private async void Start()
+    {
+        RenderSettings.ambientMode = AmbientMode.Flat;
+        RenderSettings.ambientLight = new Color(.46f, .52f, .56f);
+        QualitySettings.antiAliasing = 4;
+        viewerCamera = new GameObject("Cámara de maqueta").AddComponent<Camera>();
+        viewerCamera.clearFlags = CameraClearFlags.SolidColor;
+        viewerCamera.backgroundColor = new Color(.075f, .12f, .15f);
+        viewerCamera.farClipPlane = 320;
+        viewerCamera.allowMSAA = true;
+        var sun = new GameObject("Luz de estudio").AddComponent<Light>();
+        sun.type = LightType.Directional;
+        sun.intensity = 1.22f;
+        sun.shadows = LightShadows.Soft;
+        sun.shadowStrength = .64f;
+        sun.transform.rotation = Quaternion.Euler(43, -41, 0);
+        root = Environment.GetEnvironmentVariable("BICENTENARIO_ROOT");
+        if (string.IsNullOrWhiteSpace(root))
+            root = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..", ".."));
+        dataset = Path.Combine(root, "data", "DataSetBicentenario.xlsx");
+        reportFolder = Path.Combine(root, "visualizacion_3d", "reportes");
+        await Load();
+    }
+
+    private void Update()
+    {
+        if (!viewerCamera) return;
+        float unscaled = Time.unscaledTime;
+        if (moving && run != null && unscaled - lastTick >= .22f)
+        {
+            lastTick = unscaled;
+            SetStep(step + 1);
+            if (step == run.frames.Length - 1) SetMoving(false);
+        }
+
+        float side = SidebarWidth;
+        viewerCamera.rect = new Rect(0, 0, 1 - side / Screen.width, 1);
+        if (Input.mousePosition.x < Screen.width - side && Input.mousePosition.y < Screen.height - 58)
+        {
+            if (Input.GetMouseButton(1))
+            {
+                yaw += Input.GetAxis("Mouse X") * 4;
+                pitch = Mathf.Clamp(pitch - Input.GetAxis("Mouse Y") * 4, 12, 85);
+            }
+            if (Input.GetMouseButton(2))
+            {
+                Vector3 right = viewerCamera.transform.right;
+                Vector3 forward = Vector3.Cross(right, Vector3.up);
+                focus -= (right * Input.GetAxis("Mouse X") + forward * Input.GetAxis("Mouse Y")) * zoom * .010f;
+            }
+            zoom = Mathf.Clamp(zoom - Input.mouseScrollDelta.y * zoom * .10f, 5, 158);
+            if (Input.GetMouseButtonDown(0) && (!minimap || Input.mousePosition.y > 145 || Input.mousePosition.x > 213))
+            {
+                Ray ray = viewerCamera.ScreenPointToRay(Input.mousePosition);
+                if (Physics.Raycast(ray, out RaycastHit hit))
+                {
+                    var marker = hit.collider.GetComponentInParent<PipeHit>();
+                    if (marker) SelectPipe(marker.id, false);
+                }
+            }
+        }
+        viewerCamera.transform.rotation = Quaternion.Euler(pitch, yaw, 0);
+        viewerCamera.transform.position = focus - viewerCamera.transform.forward * zoom;
+    }
+
+    private void OnDestroy() { model?.Dispose(); }
+
+    private async Task Load()
+    {
+        if (busy) return;
+        string path = dataset.Trim().Trim('"');
+        await Perform(async () =>
+        {
+            NetworkData result = await Call<NetworkData>("load", "--dataset", path);
+            if (result.schema != 1 || result.scenarios.Length == 0)
+                throw new InvalidDataException("El puente devolvió una red incompatible.");
+            var next = new NetworkScene(result);
+            model?.Dispose();
+            model = next;
+            data = result;
+            pipes = result.pipes.ToDictionary(pipe => pipe.id);
+            palette = data.legend.Select(entry =>
+            {
+                ColorUtility.TryParseHtmlString(entry.color, out Color tint);
+                return tint;
+            }).ToArray();
+            scenario = Mathf.Clamp(1, 0, data.scenarios.Length - 1);
+            other = data.scenarios.Length - 1;
+            loadedDataset = path;
+            run = null;
+            comparison = null;
+            selected = null;
+            surface = false;
+            step = 0;
+            Fit();
+            status = $"{data.pipes.Length} tuberías · {data.nodes.Length} pozos";
+        });
+    }
+
+    private async Task StartRun()
+    {
+        string scenarioId = data.scenarios[scenario].id;
+        string minutes = duration, delta = interval;
+        await Perform(async () =>
+        {
+            RunData result = await Call<RunData>("run", "--dataset", loadedDataset,
+                "--scenario", scenarioId, "--duration", minutes, "--interval", delta);
+            if (result.frames.Length == 0) throw new InvalidDataException("La simulación no devolvió estados.");
+            run = result;
+            runDuration = minutes;
+            runInterval = delta;
+            SetStep(0);
+            SetMoving(result.frames.Length > 1);
+            status = $"Escenario {result.scenario.id} · {result.scenario.intensity_mm_h:g} mm/h";
+        });
+    }
+
+    private async Task Compare()
+    {
+        string a = data.scenarios[scenario].id, b = data.scenarios[other].id;
+        string minutes = duration, delta = interval;
+        await Perform(async () =>
+        {
+            comparison = await Call<ComparisonData>("compare", "--dataset", loadedDataset,
+                "--scenario", a, "--other", b, "--duration", minutes, "--interval", delta);
+            comparisonA = a;
+            comparisonB = b;
+            comparisonDuration = minutes;
+            comparisonInterval = delta;
+            status = "Comparación calculada por Python.";
+        });
+    }
+
+    private async Task Export()
+    {
+        await Perform(async () =>
+        {
+            var args = new List<string> { "report", "--dataset", loadedDataset,
+                "--scenario", run.scenario.id, "--duration", runDuration, "--interval", runInterval,
+                "--output-folder", reportFolder };
+            if (comparison != null && comparisonDuration == runDuration && comparisonInterval == runInterval)
+                args.AddRange(new[] { "--compare-a", comparisonA, "--compare-b", comparisonB });
+            var reply = await Call<BridgeReply>(args.ToArray());
+            status = reply.summary;
+        });
+    }
+
+    private async Task Perform(Func<Task> operation)
+    {
+        if (busy) return;
+        SetMoving(false);
+        busy = true;
+        status = "Consultando el motor Python…";
+        try { await operation(); }
+        catch (Exception error) { status = error.Message; }
+        finally { busy = false; }
+    }
+
+    private async Task<T> Call<T>(params string[] args) where T : BridgeReply
+    {
+        string python = Environment.GetEnvironmentVariable("BICENTENARIO_PYTHON");
+        if (string.IsNullOrWhiteSpace(python))
+        {
+            string local = Path.Combine(root, ".venv", "Scripts", "python.exe");
+            python = File.Exists(local) ? local : "python";
+        }
+        string script = Path.Combine(root, "visualizacion_3d", "puente.py");
+        if (!File.Exists(script)) throw new FileNotFoundException("No se encontró el puente Python.", script);
+        string arguments = "-B " + Quote(script) + " " + string.Join(" ", args.Select(Quote));
+        var payload = await Task.Run(() =>
+        {
+            var info = new ProcessStartInfo
+            {
+                FileName = python, Arguments = arguments, WorkingDirectory = root,
+                UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true,
+                CreateNoWindow = true, StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
+            };
+            info.EnvironmentVariables["PYTHONIOENCODING"] = "utf-8";
+            using (var process = Process.Start(info))
+            {
+                Task<string> output = process.StandardOutput.ReadToEndAsync();
+                Task<string> errors = process.StandardError.ReadToEndAsync();
+                if (!process.WaitForExit(120000))
+                {
+                    process.Kill();
+                    throw new TimeoutException("El backend tardó más de dos minutos.");
+                }
+                return (output.GetAwaiter().GetResult().Trim(), errors.GetAwaiter().GetResult().Trim());
+            }
+        });
+        if (payload.Item1.Length == 0) throw new InvalidOperationException(payload.Item2);
+        T value = JsonUtility.FromJson<T>(payload.Item1);
+        if (value == null) throw new InvalidDataException("El backend devolvió datos sin formato JSON.");
+        if (!string.IsNullOrEmpty(value.error)) throw new InvalidOperationException(value.error);
+        return value;
+    }
+
+    private static string Quote(string text)
+    {
+        // Las barras seguidas de comillas y las barras finales requieren escape en Windows.
+        var result = new StringBuilder("\"");
+        int slashes = 0;
+        foreach (char c in text)
+        {
+            if (c == '\\') { ++slashes; continue; }
+            result.Append('\\', c == '"' ? slashes * 2 + 1 : slashes);
+            result.Append(c);
+            slashes = 0;
+        }
+        result.Append('\\', slashes * 2);
+        return result.Append('"').ToString();
+    }
+
+    private void Fit() { focus = Vector3.zero; yaw = 26; pitch = 51; zoom = 91; }
+
+    private void SelectPipe(string id, bool center)
+    {
+        if (pipes == null) return;
+        id = id.Trim().ToUpperInvariant();
+        if (!pipes.ContainsKey(id) && int.TryParse(id, out int number)) id = "P" + number;
+        if (!pipes.ContainsKey(id)) { status = $"No se encontró la tubería {id}."; return; }
+        selected = id;
+        panel = Panel.Simulation;
+        if (center) { focus = model.Pipes[id].center; zoom = Mathf.Min(zoom, 29); }
+        DrawFrame();
+    }
+
+    private void SetMoving(bool active)
+    {
+        moving = active;
+        lastTick = Time.unscaledTime;
+        DrawFrame();
+    }
+
+    private void SetStep(int next)
+    {
+        if (run == null) return;
+        next = Mathf.Clamp(next, 0, run.frames.Length - 1);
+        int from = step + 1;
+        if (next <= step || peaks.Count == 0)
+        {
+            from = 0;
+            peaks.Clear();
+        }
+        for (int i = from; i <= next; ++i)
+            foreach (PipeFrame pipe in run.frames[i].pipes)
+            {
+                peaks.TryGetValue(pipe.id, out float peak);
+                peaks[pipe.id] = Mathf.Max(peak, pipe.utilization);
+            }
+        step = next;
+        DrawFrame();
+    }
+
+    private void DrawFrame()
+    {
+        if (model == null) return;
+        FrameData frame = run == null ? null : run.frames[step];
+        model.Apply(frame, palette, selected, moving);
+        model.Weather(run == null || step == 0 ? 0 : run.scenario.intensity_mm_h, moving);
+    }
+
+    private void OnGUI()
+    {
+        float side = SidebarWidth;
+        float left = Screen.width - side;
+        GUI.Box(new Rect(9, 9, Mathf.Min(555, left - 17), 42), "CIUDAD BICENTENARIO  /  RED DE ALCANTARILLADO");
+        GUI.Box(new Rect(left, 0, side, Screen.height), GUIContent.none);
+        GUILayout.BeginArea(new Rect(left+10, 10, side-20, Screen.height-20));
+        GUILayout.BeginHorizontal();
+        Tab("Simulación", Panel.Simulation);
+        Tab("Datos", Panel.Data);
+        Tab("Comparar", Panel.Comparison);
+        GUILayout.EndHorizontal();
+        scroll = GUILayout.BeginScrollView(scroll);
+        GUILayout.Label(status);
+        if (data == null || panel == Panel.Data) DrawData();
+        else if (panel == Panel.Comparison) DrawComparison();
+        else DrawSimulation();
+        GUILayout.EndScrollView();
+        GUILayout.EndArea();
+        if (minimap && data != null) DrawMinimap(new Rect(12, Screen.height - 139, 195, 124));
+    }
+
+    private void Tab(string label, Panel target)
+    {
+        if (GUILayout.Button(label) && panel != target)
+        {
+            panel = target;
+            scroll = Vector2.zero;
+        }
+    }
+
+    private void DrawData()
+    {
+        GUILayout.Label("Libro Excel o carpeta de CSV");
+        dataset = GUILayout.TextField(dataset ?? "");
+        GUILayout.BeginHorizontal();
+#if UNITY_EDITOR
+        if (GUILayout.Button("Abrir Excel"))
+        {
+            string file = UnityEditor.EditorUtility.OpenFilePanel("Abrir Excel", root, "xlsx");
+            if (file.Length > 0) { dataset = file; _ = Load(); }
+        }
+        if (GUILayout.Button("Abrir carpeta CSV"))
+        {
+            string folder = UnityEditor.EditorUtility.OpenFolderPanel("Abrir carpeta CSV", root, "");
+            if (folder.Length > 0) { dataset = folder; _ = Load(); }
+        }
+#endif
+        if (GUILayout.Button("Cargar ruta")) _ = Load();
+        GUILayout.EndHorizontal();
+        if (data == null) return;
+        GUILayout.Space(8);
+        GUILayout.Label("Avisos de la carga");
+        GUILayout.TextArea(string.IsNullOrWhiteSpace(data.warnings) ? "Sin avisos." : data.warnings);
+        GUILayout.Label("Carpeta para exportar");
+        reportFolder = GUILayout.TextField(reportFolder);
+        GUI.enabled = run != null && !busy;
+        if (GUILayout.Button("Exportar reporte TXT y CSV")) _ = Export();
+        GUI.enabled = true;
+    }
+
+    private void DrawSimulation()
+    {
+        GUILayout.Label(data.provisional ? "Llenado y rebose provisionales" : "Estados hidráulicos");
+        DrawScenario(ref scenario, "Lluvia");
+        GUILayout.BeginHorizontal();
+        GUILayout.Label("Duración (min)");
+        duration = GUILayout.TextField(duration, GUILayout.Width(53));
+        GUILayout.Label("Paso");
+        interval = GUILayout.TextField(interval, GUILayout.Width(48));
+        GUILayout.EndHorizontal();
+        GUI.enabled = !busy;
+        GUILayout.BeginHorizontal();
+        if (GUILayout.Button("Iniciar")) _ = StartRun();
+        GUI.enabled = !busy && run != null;
+        if (GUILayout.Button(moving ? "Pausar" : "Reanudar"))
+        {
+            if (!moving && step == run.frames.Length - 1) SetStep(0);
+            SetMoving(!moving);
+        }
+        if (GUILayout.Button("Reiniciar")) { SetMoving(false); SetStep(0); }
+        GUILayout.EndHorizontal();
+        GUI.enabled = true;
+        if (run != null)
+        {
+            GUILayout.Label($"Minuto {run.frames[step].time_min:g} / {run.frames[run.frames.Length-1].time_min:g} · {run.scenario.intensity_mm_h:g} mm/h");
+            int target = Mathf.RoundToInt(GUILayout.HorizontalSlider(step, 0, Mathf.Max(1, run.frames.Length - 1)));
+            if (step != target) { SetMoving(false); SetStep(target); }
+        }
+
+        GUILayout.Space(9);
+        GUILayout.BeginHorizontal();
+        if (GUILayout.Button("Ajustar vista")) Fit();
+        bool nextSurface = GUILayout.Toggle(surface, "Superficie");
+        minimap = GUILayout.Toggle(minimap, "Minimapa");
+        GUILayout.EndHorizontal();
+        if (surface != nextSurface) { surface = nextSurface; model.ShowSurface(surface); }
+        GUILayout.Label("Botón derecho: órbita · central: desplazar · rueda: zoom");
+        GUILayout.BeginHorizontal();
+        query = GUILayout.TextField(query);
+        if (GUILayout.Button("Buscar tubería")) SelectPipe(query, true);
+        GUILayout.EndHorizontal();
+        DrawDetails();
+        GUILayout.Space(7);
+        foreach (LegendData legend in data.legend)
+        {
+            Color old = GUI.contentColor;
+            ColorUtility.TryParseHtmlString(legend.color, out Color tint);
+            GUI.contentColor = tint;
+            GUILayout.Label($"{legend.range}   {legend.label}");
+            GUI.contentColor = old;
+        }
+
+        if (run == null) return;
+        GUILayout.Space(8);
+        FrameData frame = run.frames[step];
+        GUILayout.Label($"Resumen · {frame.pipes.Count(p => p.utilization > 100)} sobrecargadas en este instante");
+        GUILayout.Label($"Pozos con rebose visual · {frame.nodes.Count(n => n.spill_strength > 0)}");
+        GUILayout.Label($"Tramos con rebose visual · {frame.pipes.Count(p => p.spill_strength > 0)}");
+        GUILayout.Label("Tuberías críticas · máximo hasta este instante");
+        foreach (var peak in peaks.Where(p => p.Value > 0).OrderByDescending(p => p.Value))
+            if (GUILayout.Button($"{peak.Key}   {peak.Value:F1} %")) SelectPipe(peak.Key, true);
+    }
+
+    private void DrawDetails()
+    {
+        if (selected == null) return;
+        PipeData pipe = pipes[selected];
+        GUILayout.Label($"{pipe.id} · {pipe.from_node} → {pipe.to_node}");
+        GUILayout.Label($"L {pipe.length_m:g} m   Ø {pipe.diameter_m:g} m   n {pipe.roughness_n:g}");
+        GUILayout.Label($"Pendiente {pipe.slope:g} m/m   Qmáx {pipe.qmax:g} m³/s");
+        if (run != null)
+        {
+            PipeFrame state = run.frames[step].pipes.First(p => p.id == selected);
+            GUILayout.Label($"Demanda {state.offered_m3_s:F3} m³/s · utilización {state.utilization:F1} %");
+            GUILayout.Label($"Altura visual {state.depth_fraction * 100:F0} % del diámetro");
+            if (state.spill_strength > 0)
+                GUILayout.Label(data.provisional ? "Rebose simulado por capacidad excedida" : "Rebose en la entrada del tramo");
+        }
+    }
+
+    private void DrawComparison()
+    {
+        DrawScenario(ref scenario, "Escenario A");
+        DrawScenario(ref other, "Escenario B");
+        GUILayout.Label($"Duración {duration} min · paso {interval} min");
+        GUI.enabled = !busy && scenario != other;
+        if (GUILayout.Button("Comparar utilización máxima")) _ = Compare();
+        GUI.enabled = true;
+        if (comparison == null) return;
+        GUILayout.Label(comparison.summary);
+        foreach (ComparisonRow row in comparison.rows)
+            if (GUILayout.Button($"{row.pipe_id}    {row.a_pct:F1} % → {row.b_pct:F1} %"))
+                SelectPipe(row.pipe_id, true);
+    }
+
+    private void DrawScenario(ref int index, string label)
+    {
+        ScenarioData item = data.scenarios[index];
+        GUILayout.BeginHorizontal();
+        if (GUILayout.Button("‹", GUILayout.Width(26)))
+            index = (index + data.scenarios.Length - 1) % data.scenarios.Length;
+        GUILayout.Label($"{label} · {item.id} · {item.intensity_mm_h:g} mm/h · {item.condition}");
+        if (GUILayout.Button("›", GUILayout.Width(26))) index = (index + 1) % data.scenarios.Length;
+        GUILayout.EndHorizontal();
+    }
+
+    private void DrawMinimap(Rect box)
+    {
+        GUI.Box(box, "Vista general");
+        Rect map = new Rect(box.x+8, box.y+22, box.width-16, box.height-30);
+        Vector2 Project(PointData p) => new Vector2(
+            map.x + (p.x / 96f + .5f) * map.width, map.y + (.5f - p.z / 60f) * map.height);
+        if (Event.current.type == EventType.Repaint)
+        {
+            foreach (PipeData pipe in data.pipes)
+                for (int i = 1; i < pipe.points.Length; ++i)
+                {
+                    Vector2 a = Project(pipe.points[i-1]), b = Project(pipe.points[i]);
+                    Matrix4x4 previous = GUI.matrix;
+                    Color tint = GUI.color;
+                    GUI.color = pipe.id == selected ? Color.yellow : new Color(.46f, .73f, .79f);
+                    GUIUtility.RotateAroundPivot(Mathf.Atan2(b.y-a.y, b.x-a.x) * Mathf.Rad2Deg, a);
+                    GUI.DrawTexture(new Rect(a.x, a.y, Vector2.Distance(a, b), 1.3f), Texture2D.whiteTexture);
+                    GUI.matrix = previous;
+                    GUI.color = tint;
+                }
+        }
+        if (Event.current.type == EventType.MouseDown && map.Contains(Event.current.mousePosition))
+        {
+            Vector2 p = Event.current.mousePosition;
+            focus = new Vector3(((p.x-map.x)/map.width-.5f)*96, 0, (.5f-(p.y-map.y)/map.height)*60);
+            Event.current.Use();
+        }
+    }
+}

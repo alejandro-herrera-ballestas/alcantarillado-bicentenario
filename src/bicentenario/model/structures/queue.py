@@ -1,14 +1,3 @@
-"""Cola (FIFO) implementada con nodos enlazados (Parte A).
-
-El simulador de Persona B la importa directamente:
-
-    from bicentenario.model.structures.queue import Queue
-    Queue().enqueue(valor) / Queue().dequeue() / len(cola)
-
-También se usan alias habituales (``push``/``pop``, ``put``/``get``) para
-maximizar compatibilidad con adaptadores externos.
-"""
-
 from __future__ import annotations
 
 from typing import Generic, Iterable, Iterator, TypeVar
@@ -44,7 +33,7 @@ class Queue(Generic[T]):
         self._size += 1
 
     def dequeue(self) -> T:
-        """Quita y devuelve el frente (O(1)); falla si está vacía."""
+
         if self._front is None:
             raise IndexError("La cola está vacía.")
         node = self._front
@@ -60,7 +49,7 @@ class Queue(Generic[T]):
             raise IndexError("La cola está vacía.")
         return self._front.value
 
-    # Alias para los adaptadores de Persona B.
+    # Alias para los adaptadores de Alejandro
     push = enqueue
     put = enqueue
     pop = dequeue

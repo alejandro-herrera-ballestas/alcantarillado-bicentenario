@@ -1,12 +1,4 @@
-"""Lista doblemente enlazada implementada por los estudiantes (Parte A).
 
-Es el almacenamiento del historial de Persona B: ``snapshot.py`` intenta
-importar ``DoublyLinkedList`` de este módulo y solo necesita
-``append``, ``__len__`` y ``__iter__`` (que entrega los snapshots, no nodos).
-
-Además se ofrece navegación por cursor (``anterior``, ``siguiente``,
-``reiniciar``), útil para el salto a instantes anteriores (RF09).
-"""
 
 from __future__ import annotations
 
@@ -20,12 +12,6 @@ __all__ = ["DoublyLinkedList"]
 
 
 class DoublyLinkedList(Generic[T]):
-    """Lista doblemente enlazada con cabeza, cola, tamaño y cursor.
-
-    ``__iter__`` recorre **valores** en orden de inserción. El cursor se
-    invalida ante cualquier cambio estructural y se recalcula al usarlo,
-    de modo que no hay punteros colgantes tras borrar el nodo actual.
-    """
 
     __slots__ = ("_head", "_tail", "_size", "_cursor_index", "_cursor_node")
 
@@ -160,7 +146,7 @@ class DoublyLinkedList(Generic[T]):
     add_first = prepend
 
     def insert_at(self, index: int, value: T) -> None:
-        """Inserta ``value`` antes de ``index`` (``len`` ⇒ al final)."""
+        """Inserta ``value`` antes de ``index`` (``len`` -> al final)"""
         index = self._check_index(index, allow_end=True)
         if index == self._size:
             self.append(value)

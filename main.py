@@ -1,6 +1,10 @@
 """
 Abre la ventana y carga automáticamente ``data/DataSetBicentenario.xlsx`` si existe.
 """
+# Juan Primera - 6902510051
+# Ismael Caro - 6902510042
+# Alejandro Herrera - 6902510014
+
 
 import sys
 from pathlib import Path

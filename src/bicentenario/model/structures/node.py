@@ -1,10 +1,3 @@
-"""Nodo de las estructuras enlazadas de la Parte A.
-
-Es la celda mínima con valor y referencias al siguiente y al anterior.
-El atributo se llama ``value`` porque el adaptador de ``SimulationHistory``
-(Persona B) busca ``value``, ``data`` o ``item`` al desempaquetar nodos.
-"""
-
 from __future__ import annotations
 
 from typing import Generic, TypeVar

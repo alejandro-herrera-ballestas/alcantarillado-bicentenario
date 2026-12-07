@@ -1,11 +1,3 @@
-"""Cola de prioridad con heap binario propio (mejora «avanzada», Parte A).
-
-No es una estructura obligatoria de la guía (la obligatoria es ``Queue``),
-pero ``heapq`` se usa solo como referencia conceptual: el heap aquí se
-implementa con una lista y los métodos de burbujeo. Los empates se resuelven
-por orden de inserción, para que el resultado sea determinista (S6).
-"""
-
 from __future__ import annotations
 
 from itertools import count

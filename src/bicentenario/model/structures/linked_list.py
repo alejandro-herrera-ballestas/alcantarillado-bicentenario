@@ -1,10 +1,3 @@
-"""Lista enlazada simple implementada por los estudiantes (Parte A).
-
-No se usa ``list`` de Python: esa estructura es un arreglo dinámico y no
-permite insertar o eliminar en O(1) con una referencia al nodo. Aquí cada
-elemento es un :class:`~bicentenario.model.structures.node.Node`.
-"""
-
 from __future__ import annotations
 
 from typing import Generic, Iterable, Iterator, TypeVar
@@ -18,9 +11,6 @@ __all__ = ["LinkedList"]
 
 class LinkedList(Generic[T]):
     """Lista enlazada simple con cabeza, cola y contador de tamaño.
-
-    Complejidades: ``append``/``prepend`` O(1); ``get_at``/``insert_at``/
-    ``remove`` O(n); ``__len__`` O(1).
     """
 
     __slots__ = ("_head", "_tail", "_size")
