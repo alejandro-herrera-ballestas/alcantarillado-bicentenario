@@ -265,14 +265,16 @@ class Simulator:
         queues = {pipe.id: _as_queue(self._queue_factory()) for pipe in self._pipes}
         history = self._history_factory()
         stored = dict.fromkeys(self._nodes, 0.0)
-        cumulative_excess = dict.fromkeys((pipe.id for pipe in self._pipes), 0.0)
-
-        history.append(self._snapshot(0, {}, {}, stored, cumulative_excess))
+        in_transit = dict.fromkeys(queues, 0.0)
+        history.append(Snapshot(
+            step=0,
+            time_min=0.0,
+            pipes={pipe.id: PipeState.from_flow(pipe.id, 0.0, pipe.qmax) for pipe in self._pipes},
+            nodes={node: self._node_state(node, 0.0, 0.0) for node in self._nodes},
+            rainfall_m3=0.0,
+        ))
         for step in range(1, self._n_steps + 1):
-            offered, demand, stored = self._advance(
-                inflows, queues, stored, cumulative_excess
-            )
-            history.append(self._snapshot(step, offered, demand, stored, cumulative_excess))
+            history.append(self._advance(step, inflows, queues, stored, in_transit))
         return history
 
     def _resolve_scenario(self, scenario: str | ScenarioLike) -> ScenarioLike:
@@ -305,90 +307,78 @@ class Simulator:
 
     def _advance(
         self,
+        step: int,
         inflows: dict[str, float],
         queues: dict[str, _QueueAdapter],
         stored: dict[str, float],
-        cumulative_excess: dict[str, float],
-    ) -> tuple[dict[str, float], dict[str, float], dict[str, float]]:
-        """Un paso: llegadas, reparto, transporte y retención."""
-        arrivals = self._arrivals(queues)
-        offered = dict.fromkeys((pipe.id for pipe in self._pipes), 0.0)
-        demand: dict[str, float] = {}
-
-        for node in self._nodes:
-            inflow = arrivals.get(node, 0.0) + inflows.get(node, 0.0)
-            demand[node] = inflow
-
-            if node in self._sinks:
-                stored[node] = 0.0                     # S8: descarga fuera del modelo
-                continue
-
-            outlets = self._outgoing.get(node)
-            if not outlets:
-                stored[node] += inflow                 # S12c: sin salida, se acumula
-                continue
-
-            capacities = self._capacities[node]
-            available = stored[node] + inflow
-            shares = split_flow(available, capacities)
-            demand_shares = split_flow(inflow, capacities)   # S12d: sin retenido
-
-            retained = 0.0
-            for pipe, share, demand_share in zip(outlets, shares, demand_shares):
-                transported, excess = split_capacity(share, pipe.qmax)
-                retained += excess
-                cumulative_excess[pipe.id] += excess
-                offered[pipe.id] = demand_share
-                queues[pipe.id].put(transported)       # S11c: tarda t_i pasos
-            stored[node] = retained                    # S12b: el exceso permanece
-
-        return offered, demand, stored
-
-    def _arrivals(self, queues: dict[str, _QueueAdapter]) -> dict[str, float]:
-        """Extrae el agua que completa su tránsito en este paso."""
-        arrivals: dict[str, float] = {}
-        for pipe in self._pipes:
-            queue = queues[pipe.id]
-            if len(queue) >= self._transit[pipe.id]:
-                value = queue.get()
-                if value:
-                    target = str(pipe.to_node)
-                    arrivals[target] = arrivals.get(target, 0.0) + value
-        return arrivals
-
-    def _snapshot(
-        self,
-        step: int,
-        offered: dict[str, float],
-        demand: dict[str, float],
-        stored: dict[str, float],
-        cumulative_excess: dict[str, float],
+        in_transit: dict[str, float],
     ) -> Snapshot:
-        """Construye el estado visible del paso."""
-        pipes = {
-            pipe.id: PipeState.from_flow(
-                pipe.id,
-                offered.get(pipe.id, 0.0),
-                pipe.qmax,
-                excess=cumulative_excess[pipe.id],
-            )
+        """Mueve volúmenes por las colas y registra los caudales del intervalo."""
+        seconds = self._step_min * 60.0
+        arrived = {
+            pipe.id: queues[pipe.id].get()
             for pipe in self._pipes
+            if len(queues[pipe.id]) >= self._transit[pipe.id]
         }
-        nodes = {
-            node: NodeState(
-                node_id=node,
-                inflow=demand.get(node, 0.0),
-                stored=stored[node],
-                is_source=node in self._sources,
-                is_sink=node in self._sinks,
-            )
-            for node in self._nodes
-        }
+        arrivals_by_node: dict[str, float] = {}
+        for pipe in self._pipes:
+            volume = arrived.get(pipe.id, 0.0)
+            target = str(pipe.to_node)
+            arrivals_by_node[target] = arrivals_by_node.get(target, 0.0) + volume
+            in_transit[pipe.id] -= volume
+
+        requested: dict[str, float] = {}
+        transported: dict[str, float] = {}
+        excess: dict[str, float] = {}
+        nodes: dict[str, NodeState] = {}
+        discharged = 0.0
+        for node in self._nodes:
+            incoming = arrivals_by_node.get(node, 0.0) + inflows.get(node, 0.0) * seconds
+            incoming_rate = incoming / seconds
+            if node in self._sinks:
+                discharged += incoming
+            else:
+                stored[node] += incoming
+                outlets = self._outgoing.get(node)
+                if outlets:
+                    capacities = self._capacities[node]
+                    shares = split_flow(stored[node], capacities)
+                    requests = split_flow(incoming_rate, capacities)
+                    for pipe, share, request in zip(outlets, shares, requests):
+                        shipped, retained = split_capacity(share, pipe.qmax * seconds)
+                        requested[pipe.id] = request
+                        transported[pipe.id] = shipped / seconds
+                        excess[pipe.id] = retained
+                        queues[pipe.id].put(shipped)
+                        in_transit[pipe.id] += shipped
+                    stored[node] = math.fsum(excess[pipe.id] for pipe in outlets)
+
+            nodes[node] = self._node_state(node, incoming_rate, stored[node])
+
         return Snapshot(
             step=step,
             time_min=step * self._step_min,
-            pipes=pipes,
+            pipes={
+                pipe.id: PipeState.from_flow(
+                    pipe.id,
+                    requested.get(pipe.id, 0.0),
+                    pipe.qmax,
+                    excess=excess.get(pipe.id, 0.0),
+                    transported_m3_s=transported.get(pipe.id, 0.0),
+                    in_transit_m3=in_transit[pipe.id],
+                    arrived_m3=arrived.get(pipe.id, 0.0),
+                )
+                for pipe in self._pipes
+            },
             nodes=nodes,
+            rainfall_m3=math.fsum(inflows.values()) * seconds,
+            discharged_m3=discharged,
+        )
+
+    def _node_state(self, node: str, inflow: float, stored: float) -> NodeState:
+        return NodeState(
+            node_id=node, inflow=inflow, stored=stored,
+            is_source=node in self._sources, is_sink=node in self._sinks,
         )
 
 

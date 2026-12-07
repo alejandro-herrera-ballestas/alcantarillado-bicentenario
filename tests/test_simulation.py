@@ -10,6 +10,7 @@ from __future__ import annotations
 import math
 import sys
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -27,6 +28,7 @@ from bicentenario.model.algorithms.mass_balance import mass_balance  # noqa: E40
 from bicentenario.model.graph.directed_graph import DirectedGraph  # noqa: E402
 from bicentenario.model.simulation import (  # noqa: E402
     RATIONAL_COEFFICIENT,
+    NodeState,
     PipeState,
     SimulationHistory,
     Simulator,
@@ -345,24 +347,24 @@ class TestSimulatorTemporal(unittest.TestCase):
         pipe = step1.pipes["P1"]
         node = step1.nodes["1"]
 
-        self.assertAlmostEqual(pipe.flow, FLOW_10MM, delta=DELTA)
+        self.assertAlmostEqual(pipe.requested_m3_s, FLOW_10MM, delta=DELTA)
         self.assertAlmostEqual(pipe.utilization_pct, 139.0, delta=DELTA)
         self.assertTrue(pipe.overloaded)
-        self.assertAlmostEqual(node.stored, 0.39, delta=DELTA)
-        self.assertAlmostEqual(pipe.excess, 0.39, delta=DELTA)
+        self.assertAlmostEqual(node.stored, 23.4, delta=DELTA)
+        self.assertAlmostEqual(pipe.excess, 23.4, delta=DELTA)
+        self.assertAlmostEqual(pipe.transported_m3_s, 1.0, delta=DELTA)
+        self.assertAlmostEqual(pipe.in_transit_m3, 60.0, delta=DELTA)
 
     def test_excess_accumulates_and_is_reattempted(self):
         """S12b: lo retenido se reofrece en los pasos siguientes."""
         for step, expected_stored in ((1, 0.39), (2, 0.78), (3, 1.17), (6, 2.34)):
             snapshot = self.history.get_at(step)
             self.assertAlmostEqual(
-                snapshot.nodes["1"].stored, expected_stored, delta=DELTA
+                snapshot.nodes["1"].stored, expected_stored * 60, delta=DELTA
             )
 
-        cumulative = 0.39 * 6 * 7 / 2.0
-        self.assertAlmostEqual(
-            self.history.get_at(6).pipes["P1"].excess, cumulative, delta=DELTA
-        )
+        last = self.history.get_at(6)
+        self.assertAlmostEqual(last.pipes["P1"].excess, last.nodes["1"].stored, delta=DELTA)
 
     def test_downstream_flow_is_capped(self):
         """S12d: la tubería nunca transporta más que su Qmax."""
@@ -389,13 +391,13 @@ class TestSimulatorTemporal(unittest.TestCase):
 
         step2 = history.get_at(2)
         self.assertAlmostEqual(step2.nodes["3"].inflow, 2.0, delta=DELTA)
-        self.assertAlmostEqual(step2.nodes["3"].stored, 1.0, delta=DELTA)
+        self.assertAlmostEqual(step2.nodes["3"].stored, 60.0, delta=DELTA)
         self.assertAlmostEqual(step2.pipes["P3"].flow, 2.0, delta=DELTA)
         self.assertAlmostEqual(step2.pipes["P3"].utilization_pct, 200.0, delta=DELTA)
         self.assertTrue(step2.pipes["P3"].overloaded)
 
         step3 = history.get_at(3)
-        self.assertAlmostEqual(step3.nodes["3"].stored, 2.0, delta=DELTA)
+        self.assertAlmostEqual(step3.nodes["3"].stored, 120.0, delta=DELTA)
         self.assertAlmostEqual(step3.nodes["4"].inflow, 1.0, delta=DELTA)
         self.assertEqual(step3.nodes["4"].stored, 0.0)
 
@@ -409,14 +411,64 @@ class TestSimulatorTemporal(unittest.TestCase):
             self.assertEqual(len(report.issues), 0)
 
     def test_mass_balance_identity_per_step(self):
-        """Σ inflow(nodos) = Σ offered(tuberías) + Σ inflow(sumideros)."""
-        for snapshot in self.history:
-            node_inflow = math.fsum(state.inflow for state in snapshot.nodes.values())
-            offered = math.fsum(state.flow for state in snapshot.pipes.values())
-            sink_inflow = math.fsum(
-                state.inflow for state in snapshot.nodes.values() if state.is_sink
-            )
-            self.assertAlmostEqual(node_inflow, offered + sink_inflow, delta=DELTA)
+        """Las confluencias y los retardos conservan volumen con un paso de 30 s."""
+        simulator = Simulator(_convergent_dataset(), _params(8, step_min=0.5))
+        history = simulator.run("2")
+        self.assertEqual(history.get_at(2).pipes["P1"].in_transit_m3, 60.0)
+        self.assertEqual(history.get_at(2).nodes["3"].inflow, 0.0)
+        self.assertEqual(history.get_at(3).nodes["3"].inflow, 2.0)
+        self.assertEqual(history.get_at(3).nodes["3"].stored, 30.0)
+        self.assertEqual(history.get_at(5).discharged_m3, 30.0)
+
+        cumulative_rain = cumulative_discharge = 0.0
+        for snapshot in history:
+            cumulative_rain += snapshot.rainfall_m3
+            cumulative_discharge += snapshot.discharged_m3
+            stored = math.fsum(state.stored for state in snapshot.nodes.values())
+            transit = math.fsum(state.in_transit_m3 for state in snapshot.pipes.values())
+            self.assertAlmostEqual(cumulative_rain, cumulative_discharge + stored + transit, delta=DELTA)
+        report = mass_balance(history, simulator.graph, steps=[3, 8])
+        self.assertTrue(report.ok, report.format())
+        self.assertEqual(report.steps_checked, 2)
+
+    def test_balance_detects_lost_water_in_transit(self):
+        history = list(self.history)
+        step = history[-1]
+        pipe = replace(step.pipes["P1"], in_transit_m3=step.pipes["P1"].in_transit_m3 - 1)
+        history[-1] = replace(step, pipes={**step.pipes, "P1": pipe})
+
+        report = mass_balance(history, dataset=self.dataset, steps=step.step)
+        self.assertFalse(report.ok)
+        self.assertEqual({issue.kind for issue in report.issues}, {"global", "tubería"})
+        self.assertAlmostEqual(report.max_delta, 1.0, delta=DELTA)
+
+    def test_balance_allows_stored_water_to_drain(self):
+        dataset = _dataset(
+            pipes=[_pipe("P1", "1", "2")],
+            basins=[BasinRecord(0.5, 100.0)],
+            sources=["1"],
+            sinks=["2"],
+        )
+        simulator = Simulator(dataset, _params(1))
+        history = list(simulator.run("2"))
+        first_rain = history[-1]
+        retained = first_rain.nodes["1"].stored
+        history.append(Snapshot(
+            step=2, time_min=2.0,
+            pipes={"P1": PipeState.from_flow(
+                "P1", 0.0, 1.0, transported_m3_s=retained / 60,
+                in_transit_m3=retained, arrived_m3=60.0,
+            )},
+            nodes={
+                "1": NodeState("1", 0.0, 0.0, is_source=True),
+                "2": NodeState("2", 1.0, 0.0, is_sink=True),
+            },
+            rainfall_m3=0.0, discharged_m3=60.0,
+        ))
+
+        report = mass_balance(history, simulator.graph)
+        self.assertGreater(retained, 0.0)
+        self.assertTrue(report.ok, report.format())
 
     def test_dry_scenario_is_all_zero(self):
         dataset = _linear_dataset()

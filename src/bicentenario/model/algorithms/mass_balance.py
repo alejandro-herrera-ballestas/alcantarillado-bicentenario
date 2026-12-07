@@ -1,17 +1,7 @@
-"""Verificador de balance de masa de la simulación (guía §11).
+"""Verifica que el volumen de lluvia termine descargado, almacenado o en tránsito.
 
-La identidad que se comprueba es la que garantiza el modelo de Persona B:
-toda el agua que llega a un nodo se reparte entre sus tuberías salientes
-(``PipeState.flow``), se retiene en el pozo (``NodeState.stored``) o se
-descarga en el sumidero. En símbolos, para cada paso::
-
-    Σ inflow(nodos) == Σ offered(tuberías) + Σ inflow(sumideros)
-                       + Σ inflow(extremos muertos)
-
-También se verifican la no negatividad de caudales, la monotonía del exceso
-acumulado y que el almacenamiento no supere el agua disponible. El agua en
-tránsito dentro de las tuberías no está expuesta en los ``Snapshot``; se
-reporta implícitamente como diferencia no negativa y se documenta aquí.
+Los historiales antiguos, que solo registran caudales ofrecidos, se comprueban
+con el balance de caudales disponible en esos estados.
 """
 
 from __future__ import annotations
@@ -31,7 +21,7 @@ class BalanceIssue:
     """Desviación detectada en un paso."""
 
     step: int
-    kind: str          # "nodo", "global", "almacenamiento" o "exceso"
+    kind: str
     where: str
     expected: float
     actual: float
@@ -54,13 +44,15 @@ class MassBalanceReport:
     steps_checked: int
     max_delta: float
     ok: bool
+    volume_based: bool = False
 
     def summary(self) -> str:
         """Resumen de una línea."""
         state = "CORRECTO" if self.ok else "CON DESVIACIONES"
+        unit = " m³" if self.volume_based else ""
         return (
             f"Balance de masa {state}: {self.steps_checked} paso(s) revisado(s), "
-            f"{len(self.issues)} incidencia(s), desviación máxima {self.max_delta:.3g}"
+            f"{len(self.issues)} incidencia(s), desviación máxima {self.max_delta:.3g}{unit}"
         )
 
     def format(self) -> str:
@@ -117,6 +109,9 @@ def mass_balance(
     for step in selected:
         if not 0 <= step < len(snapshots):
             raise IndexError(f"Paso {step} fuera de rango (0…{len(snapshots) - 1}).")
+
+    if all(getattr(snapshot, "rainfall_m3", None) is not None for snapshot in snapshots):
+        return _volume_balance(snapshots, graph, selected, tolerance)
 
     issues: list[BalanceIssue] = []
     previous_stored: dict[str, float] = {}
@@ -226,3 +221,69 @@ def mass_balance(
     max_delta = max((issue.delta for issue in issues), default=0.0)
     return MassBalanceReport(tuple(issues), len(selected), max_delta, not issues)
 
+
+
+def _volume_balance(snapshots, graph, selected, tolerance) -> MassBalanceReport:
+    """Contrasta el volumen total y la continuidad de cada nodo y tubería."""
+    issues: list[BalanceIssue] = []
+    pipes = {pipe.id: pipe for pipe in graph.pipes()}
+    sinks = set(graph.sinks())
+    requested_steps = set(selected)
+    cumulative_rainfall = cumulative_discharge = max_delta = 0.0
+    previous = None
+
+    def check(step: int, kind: str, name: str, expected: float, actual: float, message: str) -> None:
+        if not math.isclose(expected, actual, rel_tol=1e-12, abs_tol=tolerance):
+            delta = abs(expected - actual)
+            if not math.isfinite(delta):
+                delta = math.inf
+            issues.append(BalanceIssue(step, kind, name, expected, actual, delta, message))
+
+    for step in range(max(selected, default=-1) + 1):
+        snapshot = snapshots[step]
+        cumulative_rainfall += snapshot.rainfall_m3
+        cumulative_discharge += snapshot.discharged_m3
+        if step in requested_steps:
+            seconds = (snapshot.time_min - previous.time_min) * 60 if previous is not None else 0.0
+            stored = math.fsum(node.stored for node in snapshot.nodes.values())
+            in_transit = math.fsum(pipe.in_transit_m3 for pipe in snapshot.pipes.values())
+            accounted = cumulative_discharge + stored + in_transit
+            delta = abs(cumulative_rainfall - accounted)
+            max_delta = max(max_delta, delta if math.isfinite(delta) else math.inf)
+            check(step, "global", "toda la red", cumulative_rainfall, accounted,
+                  "la lluvia acumulada debe igualar la descarga, el almacenamiento y el tránsito")
+
+            sent_by_node = dict.fromkeys(snapshot.nodes, 0.0)
+            arrived_by_node = dict.fromkeys(snapshot.nodes, 0.0)
+            for pipe_id, pipe in pipes.items():
+                state = snapshot.pipes[pipe_id]
+                sent_m3 = state.transported_m3_s * seconds
+                sent_by_node[pipe.from_node] += sent_m3
+                arrived_by_node[pipe.to_node] += state.arrived_m3
+                previous_volume = previous.pipes[pipe_id].in_transit_m3 if previous is not None else 0.0
+                check(step, "tubería", pipe_id, previous_volume + sent_m3,
+                      state.in_transit_m3 + state.arrived_m3, "el volumen en tránsito debe conservarse")
+                check(step, "tubería", pipe_id, sent_m3,
+                      min(max(0.0, sent_m3), pipe.qmax * seconds), "caudal transportado fuera de capacidad")
+
+            inferred_rainfall = 0.0
+            discharged = 0.0
+            for node_id, node in snapshot.nodes.items():
+                incoming_m3 = node.inflow * seconds
+                inferred_rainfall += incoming_m3 - arrived_by_node[node_id]
+                if node_id in sinks:
+                    discharged += incoming_m3
+                    check(step, "almacenamiento", node_id, 0.0, node.stored,
+                          "el sumidero debe descargar sin retener agua")
+                else:
+                    previous_stored = previous.nodes[node_id].stored if previous is not None else 0.0
+                    check(step, "nodo", node_id, previous_stored + incoming_m3,
+                          node.stored + sent_by_node[node_id], "el volumen del pozo debe conservarse")
+            check(step, "lluvia", "toda la red", snapshot.rainfall_m3, inferred_rainfall,
+                  "el agua que entra desde fuera debe coincidir con el aporte de lluvia")
+            check(step, "descarga", "sumideros", snapshot.discharged_m3, discharged,
+                  "el volumen descargado debe coincidir con el agua que llega a los sumideros")
+        previous = snapshot
+
+    max_delta = max(max_delta, max((issue.delta for issue in issues), default=0.0))
+    return MassBalanceReport(tuple(issues), len(selected), max_delta, not issues, volume_based=True)

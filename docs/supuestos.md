@@ -80,10 +80,14 @@ t_i    = max(1, ⌈ L_i / V_paso ⌉ )                # pasos; mínimo 1 (S9b)
 
 | ID | Supuesto |
 |----|----------|
-| **S12** | **Utilización** de la tubería `i` en el paso `k`: `O_i(k) = (Q_i(k) / Qmax_i) · 100`. `Q_i(k)` es el caudal que **ingresa** a la tubería en ese paso. `O` puede superar 100 % (estado "capacidad excedida", rojo oscuro). Con `Qmax_i > 0` (garantiza Persona C en validación), la función está siempre definida. |
-| **S12b** | **La sobrecarga no hace desaparecer agua (conservación de masa):** si `Q_i(k) > Qmax_i`, solo `Qmax_i` se transporta; el **exceso `Q_i(k) − Qmax_i` se retiene en el pozo upstream** (almacenamiento/retención simplificado, guía §5.5) y se **reintenta enviar en los pasos siguientes**, sumándose al caudal nuevo de ese paso (FIFO por paso: primero lo retenido, luego lo nuevo). El exceso retenido es un estado observable (`excess` en el `Snapshot`). |
-| **S12c** | Un pozo **sin tuberías de salida que no sea sumidero** (extremo muerto; solo aparecería como aviso de validación) **acumula todo** su exceso retenido sin salida. |
-| **S12d** | El exceso retenido **no genera utilización** en la tubería (la tubería nunca transporta más de su `Qmax`); la utilización >100 % proviene del caudal **ofrecido** en el paso, no del retenido histórico. |
+| **S12** | La utilización es la demanda nueva asignada a una tubería dividida entre su capacidad, multiplicada por 100. Se mide sobre el aporte nuevo del intervalo, en m³/s, y puede superar 100 %. |
+| **S12b** | El simulador convierte los caudales a volumen multiplicándolos por los segundos del paso. Reparte el volumen disponible, incluido el retenido anteriormente, entre las salidas del pozo. Cada tubería recibe como máximo su capacidad multiplicada por la duración del paso. El remanente queda en el pozo y se reintenta enviar. |
+| **S12c** | Un pozo sin tuberías de salida acumula el volumen que recibe. Un sumidero descarga el volumen recibido. |
+| **S12d** | Cada tubería registra demanda nueva y caudal transportado en m³/s. El volumen en tránsito y el volumen que queda retenido se registran en m³. El exceso atribuido a una salida forma parte del volumen almacenado en el pozo al final del paso. |
+
+El balance comprueba que el **volumen acumulado de lluvia** sea igual al
+volumen descargado en los sumideros más el retenido en los pozos y el que
+permanece en tránsito. También comprueba la continuidad en cada pozo y tubería.
 
 ---
 
