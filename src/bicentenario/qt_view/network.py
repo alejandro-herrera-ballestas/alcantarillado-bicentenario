@@ -9,9 +9,10 @@ from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPainterPathStroker, QPen, QPolygonF
 from PySide6.QtWidgets import (
     QCheckBox, QFrame, QGraphicsPathItem, QGraphicsScene, QGraphicsView,
-    QGridLayout, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget,
+    QGridLayout, QHBoxLayout, QLabel, QVBoxLayout, QWidget,
 )
 
+from bicentenario.qt_view.chrome import Surface, action, heading
 from bicentenario.view.color_scale import NO_DATA_COLOR, utilization_color
 from bicentenario.view import palette
 
@@ -264,15 +265,12 @@ class MiniMap(QGraphicsView):
         self.viewport().update()
 
 
-class NetworkPanel(QFrame):
+class NetworkPanel(Surface):
     def __init__(self):
         super().__init__()
-        self.setProperty("card", True)
         layout = QVBoxLayout(self)
         tools = QHBoxLayout()
-        title = QLabel("Grafo de la red")
-        title.setProperty("role", "section")
-        tools.addWidget(title)
+        tools.addWidget(heading("Grafo de la red"))
         tools.addStretch()
         self.canvas = NetworkCanvas()
         for label, callback in (
@@ -280,9 +278,7 @@ class NetworkPanel(QFrame):
             ("+", lambda: self.canvas.change_zoom(1.18)),
             ("Ajustar", self.canvas.fit_network),
         ):
-            button = QPushButton(label)
-            button.clicked.connect(callback)
-            tools.addWidget(button)
+            tools.addWidget(action(label, callback))
         zoom = QLabel("100 %")
         zoom.setMinimumWidth(40)
         self.canvas.viewport_changed.connect(

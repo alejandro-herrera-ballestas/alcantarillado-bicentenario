@@ -5,12 +5,12 @@ from __future__ import annotations
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QFrame, QHBoxLayout, QHeaderView, QLabel,
-    QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout,
+    QCheckBox, QComboBox, QHBoxLayout, QHeaderView, QLabel, QTableWidget, QTableWidgetItem, QVBoxLayout,
 )
 import pyqtgraph as pg
 
 from bicentenario.errors import BicentenarioError
+from bicentenario.qt_view.chrome import Surface, action, heading, label_style
 from bicentenario.view import palette
 from bicentenario.view.color_scale import classify
 
@@ -35,16 +35,14 @@ def plot_widget(*, bottom="", left="", axis_items=None):
     return widget
 
 
-class FlowPlot(QFrame):
+class FlowPlot(Surface):
     time_requested = Signal(float)
 
     def __init__(self):
         super().__init__()
-        self.setProperty("card", True)
         box = QVBoxLayout(self)
         bar = QHBoxLayout()
-        self.title = QLabel("Caudal por tubería")
-        self.title.setProperty("role", "section")
+        self.title = heading("Caudal por tubería")
         bar.addWidget(self.title, 1)
         self.demand = QCheckBox("Demanda")
         self.demand.setChecked(True)
@@ -104,34 +102,25 @@ class FlowPlot(QFrame):
                 self.time_requested.emit(self.plot.getViewBox().mapSceneToView(event.scenePos()).x())
 
 
-class ComparisonDialog(QDialog):
-    def __init__(self, parent, choices, params, compare):
-        super().__init__(parent)
-        self.setWindowTitle("Comparar escenarios de lluvia")
-        self.resize(840, 620)
+class ComparisonPanel(Surface):
+    def __init__(self, compare, read_params):
+        super().__init__()
         self._compare = compare
-        self._params = params
+        self._read_params = read_params
         self._result = None
         self.last_error = None
         layout = QVBoxLayout(self)
         row = QHBoxLayout()
         self.scenario_a = QComboBox()
         self.scenario_b = QComboBox()
-        for selector in (self.scenario_a, self.scenario_b):
-            for scenario_id, text in choices:
-                selector.addItem(text, scenario_id)
-        self.scenario_a.setCurrentIndex(min(1, len(choices) - 1))
-        self.scenario_b.setCurrentIndex(len(choices) - 1)
-        row.addWidget(QLabel("A"))
+        row.addWidget(QLabel("Escenario A"))
         row.addWidget(self.scenario_a, 1)
-        row.addWidget(QLabel("B"))
+        row.addWidget(QLabel("Escenario B"))
         row.addWidget(self.scenario_b, 1)
-        execute = QPushButton("Comparar")
-        execute.setProperty("primary", True)
-        execute.clicked.connect(self.compare)
-        row.addWidget(execute)
+        self.execute = action("Comparar", self.compare, primary=True)
+        row.addWidget(self.execute)
         layout.addLayout(row)
-        self.summary = QLabel(f"{params.duration_min:g} min de simulación · intervalo de {params.step_min:g} min")
+        self.summary = label_style(QLabel(), color=palette.MUTED)
         self.summary.setWordWrap(True)
         layout.addWidget(self.summary)
         self.volume_selector = QComboBox()
@@ -154,21 +143,43 @@ class ComparisonDialog(QDialog):
         self.table.verticalHeader().hide()
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         layout.addWidget(self.table, 3)
+        self.set_scenarios([])
+
+    def set_scenarios(self, choices):
+        for selector in (self.scenario_a, self.scenario_b):
+            selector.clear()
+            for scenario_id, text in choices:
+                selector.addItem(text, scenario_id)
+        self.scenario_a.setCurrentIndex(min(1, len(choices) - 1))
+        self.scenario_b.setCurrentIndex(len(choices) - 1)
+        self.execute.setEnabled(len(choices) > 1)
+        self.summary.setText(
+            "Selecciona dos escenarios y pulsa Comparar." if len(choices) > 1
+            else "Carga un archivo con al menos dos escenarios para comparar."
+        )
+        self.last_error = self._result = None
+        self.metric_reset()
+
+    def metric_reset(self):
+        self.table.setRowCount(0)
+        self.volume_selector.setEnabled(False)
+        self._render_bars()
 
     def compare(self):
         try:
-            result = self._compare(self.scenario_a.currentData(), self.scenario_b.currentData(), self._params)
+            params = self._read_params()
+            result = self._compare(self.scenario_a.currentData(), self.scenario_b.currentData(), params)
         except BicentenarioError as exc:
             self.last_error = str(exc)
             self._result = None
             self.summary.setText(self.last_error)
-            self.table.setRowCount(0)
-            self._render_bars()
-            self.volume_selector.setEnabled(False)
+            self.metric_reset()
             return
         self.last_error = None
         self._result = result
-        self.summary.setText(result.summary())
+        self.summary.setText(
+            f"{params.duration_min:g} min de simulación · intervalo de {params.step_min:g} min\n{result.summary()}"
+        )
         self.volume_selector.setEnabled(result.volumes_a is not None and result.volumes_b is not None)
         self.table.setRowCount(len(result.per_pipe))
         for row, (pipe_id, a, b, delta) in enumerate(result.to_rows()):

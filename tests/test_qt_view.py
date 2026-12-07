@@ -31,8 +31,6 @@ def window(qt_app):
     view.show()
     qt_app.processEvents()
     yield view
-    if view._comparison is not None:
-        view._comparison.close()
     view.close()
     qt_app.processEvents()
 
@@ -70,26 +68,45 @@ def test_peak_synchronizes_graph_chart_and_inspector(window):
     assert window.playback.step == 9
 
 
-def test_qt_compares_and_exports_shared_results(window, tmp_path):
+def test_qt_pages_keep_the_same_simulation_and_export(window, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QFileDialog
+
+    window.nav_buttons["reports"].click()
+    assert window.pages.currentWidget() is window.reports_page
+    assert not window.report_button.isEnabled()
+    window.nav_buttons["simulation"].click()
     window.duration.setText("120")
     window.start.click()
-    window.pause.click()
-    window._open_compare()
-    dialog = window._comparison
-    dialog.compare()
-    assert dialog.last_error is None
-    assert dialog.table.rowCount() == 59
-    dialog.volume_selector.setCurrentIndex(1)
-    assert "Retenido" in dialog.volume_selector.currentText()
+    window.search.setText("P25")
+    window._search()
+    window.peak_button.click()
+    window.nav_buttons["comparison"].click()
+    panel = window.comparison
+    assert window.pages.currentWidget() is panel
+    assert window.slider.isVisible() and window.slider.value() == 51
+    panel.compare()
+    assert panel.last_error is None
+    assert panel.table.rowCount() == 59
+    panel.volume_selector.setCurrentIndex(1)
+    assert "Retenido" in panel.volume_selector.currentText()
     assert window.app.last_comparison.result.volumes_a.stored_m3 == pytest.approx(55715.080227)
 
-    folder, _ = window.app.export_report(tmp_path)
+    window.nav_buttons["reports"].click()
+    assert window.report_button.isEnabled()
+    assert "Escenario 2" in window.report_summary.text()
+    monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *_: str(tmp_path))
+    window.report_button.click()
+    folder, = tmp_path.iterdir()
+    assert str(folder) in window.report_destination.text()
     with (folder / "historial_utilizacion.csv").open(encoding="utf-8", newline="") as handle:
         row = next(record for record in csv.DictReader(handle)
                    if record["pipe_id"] == "P25" and record["paso"] == "51")
     assert float(row["caudal_transportado_m3_s"]) == pytest.approx(
         window.history.get_at(51).pipes["P25"].transported_m3_s)
     assert (folder / "volumenes_escenarios.csv").is_file()
+    window.nav_buttons["simulation"].click()
+    assert window.pages.currentWidget() is window.simulation_page
+    assert window.selected == "P25" and window.series.cursor.value() == 51
 
 
 def test_qt_loads_csv_equivalent(window, tmp_path):

@@ -8,9 +8,9 @@ from pathlib import Path
 from PySide6.QtCore import QSignalBlocker, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QKeySequence, QPalette, QShortcut
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout, QFrame, QGridLayout,
+    QApplication, QButtonGroup, QCheckBox, QComboBox, QFileDialog, QFormLayout, QGridLayout,
     QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMainWindow, QMessageBox, QPushButton,
-    QSlider, QSplitter, QStatusBar, QTabWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QSlider, QSplitter, QStackedWidget, QStatusBar, QTabWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 import pyqtgraph as pg
@@ -21,49 +21,15 @@ from bicentenario.errors import BicentenarioError, InputValidationError
 from bicentenario.io.records import Severity
 from bicentenario.io.validators import validate_simulation_params
 from bicentenario.model.algorithms.critical_pipes import critical_pipes
+from bicentenario.qt_view.chrome import NavigationButton, Surface, action as _button, heading, label_style
 from bicentenario.qt_view.network import NetworkPanel
-from bicentenario.qt_view.plots import ComparisonDialog, FlowPlot
+from bicentenario.qt_view.plots import ComparisonPanel, FlowPlot
 from bicentenario.view import palette as p
 from bicentenario.view.color_scale import LEVELS, NO_DATA_COLOR
 
 
-_STYLE = f"""
-QMainWindow, QWidget#workspace, QDialog {{ background: {p.WORKSPACE}; color: {p.INK}; }}
-QWidget#header {{ background: {p.HEADER}; }}
-QWidget#header QLabel {{ color: {p.HEADER_MUTED}; }}
-QWidget#header QLabel[role="title"] {{ color: white; font-size: 24px; font-weight: 700; }}
-QFrame[card="true"] {{ background: white; border: 1px solid {p.BORDER}; border-radius: 8px; }}
-QLabel[role="section"] {{ color: {p.INK}; font-size: 14px; font-weight: 700; }}
-QLabel[role="detail"] {{ color: {p.MUTED}; }}
-QLabel[role="time"] {{ color: {p.PRIMARY}; font-size: 16px; font-weight: 700; }}
-QPushButton {{ background: {p.SHEET}; border: 1px solid {p.BORDER}; border-radius: 5px;
-               padding: 5px 10px; color: {p.INK}; }}
-QPushButton:hover {{ background: {p.HOVER}; border-color: {p.SAPPHIRE}; }}
-QPushButton[primary="true"] {{ color: white; background: {p.PRIMARY}; border-color: {p.PRIMARY}; }}
-QPushButton[primary="true"]:hover {{ background: {p.HOVER_DARK}; }}
-QPushButton:disabled {{ background: {p.DISABLED_BG}; color: {p.DISABLED_FG}; border-color: {p.BORDER}; }}
-QLineEdit, QComboBox {{ background: white; border: 1px solid {p.BORDER}; border-radius: 5px; padding: 5px; }}
-QLineEdit:focus, QComboBox:focus {{ border-color: {p.SAPPHIRE}; }}
-QTableWidget {{ background: white; alternate-background-color: {p.ALTER_ROW};
-                border: 1px solid {p.GRID_MAJOR}; selection-background-color: {p.SAPPHIRE}; }}
-QHeaderView::section {{ background: {p.SHEET}; border: 0; padding: 7px; font-weight: 600; }}
-QTabWidget::pane {{ background: white; border: 1px solid {p.BORDER}; border-radius: 5px; }}
-QTabBar::tab {{ padding: 7px 13px; color: {p.MUTED}; background: {p.WORKSPACE}; }}
-QTabBar::tab:selected {{ color: {p.PRIMARY}; background: white; font-weight: 700; }}
-QStatusBar {{ color: {p.MUTED}; }}
-"""
-
-
-def _button(label, action, *, primary=False):
-    button = QPushButton(label)
-    button.setProperty("primary", primary)
-    button.clicked.connect(action)
-    return button
-
-
 def _card():
-    card = QFrame()
-    card.setProperty("card", True)
+    card = Surface()
     layout = QVBoxLayout(card)
     layout.setContentsMargins(12, 10, 12, 10)
     return card, layout
@@ -95,61 +61,85 @@ class SewerWindow(QMainWindow):
     def __init__(self, default_data: Path | None = None):
         super().__init__()
         self.setWindowTitle("Ciudad Bicentenario · Simulación de alcantarillado")
-        self.setMinimumSize(980, 620)
-        self.resize(1340, 800)
-        self.setStyleSheet(_STYLE)
+        self.setMinimumSize(1080, 650)
+        self.resize(1380, 800)
         self.app = AppController()
         self.playback = PlaybackController(QtScheduler(self), self._show_frame, self._update_controls)
         self.history = self.frame = self.selected = None
         self._peaks = []
         self._peak_index = {}
-        self._comparison = None
         self._build()
         self._update_controls(PlaybackState.EMPTY)
         if default_data and default_data.is_file():
             self.load_data(default_data)
 
     def _build(self):
-        workspace = QWidget(objectName="workspace")
+        workspace = QWidget()
         self.setCentralWidget(workspace)
-        outer = QVBoxLayout(workspace)
-        outer.setContentsMargins(0, 0, 0, 0)
-        outer.setSpacing(0)
-        header = QWidget(objectName="header")
-        heading = QHBoxLayout(header)
-        heading.setContentsMargins(18, 10, 18, 10)
-        words = QVBoxLayout()
-        words.setSpacing(1)
-        title = QLabel("Ciudad Bicentenario")
-        title.setProperty("role", "title")
-        words.addWidget(title)
-        words.addWidget(QLabel("Red de alcantarillado · Cartagena"))
-        heading.addLayout(words)
-        heading.addStretch()
-        self.network_stats = QLabel("Sin datos cargados")
-        heading.addWidget(self.network_stats)
-        outer.addWidget(header)
+        shell = QHBoxLayout(workspace)
+        shell.setContentsMargins(0, 0, 0, 0)
+        shell.setSpacing(0)
 
-        work = QVBoxLayout()
-        work.setContentsMargins(10, 8, 10, 8)
+        rail = Surface(background=p.HEADER, border=None, radius=0)
+        rail.setFixedWidth(166)
+        navigation = QVBoxLayout(rail)
+        navigation.setContentsMargins(12, 19, 12, 15)
+        navigation.setSpacing(8)
+        navigation.addWidget(heading("Ciudad\nBicentenario", 16, p.WHITE))
+        navigation.addSpacing(13)
+        self.nav_group = QButtonGroup(self)
+        self.nav_buttons = {}
+        for name, title in (("simulation", "Simulación"), ("comparison", "Comparación"), ("reports", "Reportes")):
+            button = NavigationButton(title)
+            button.clicked.connect(lambda _checked=False, page=name: self._show_page(page))
+            self.nav_group.addButton(button)
+            self.nav_buttons[name] = button
+            navigation.addWidget(button)
+        navigation.addStretch()
+        self.network_stats = label_style(QLabel("Sin datos cargados"), color=p.HEADER_MUTED)
+        self.network_stats.setWordWrap(True)
+        navigation.addWidget(self.network_stats)
+        shell.addWidget(rail)
+
+        content = QWidget()
+        content.setAutoFillBackground(True)
+        shell.addWidget(content, 1)
+        work = QVBoxLayout(content)
+        work.setContentsMargins(12, 10, 12, 8)
+        work.setSpacing(9)
         toolbar = QHBoxLayout()
+        self.page_title = heading("Red de alcantarillado", 17)
+        toolbar.addWidget(self.page_title)
+        toolbar.addStretch()
         toolbar.addWidget(_button("Abrir Excel…", self._open_excel))
         toolbar.addWidget(_button("Abrir CSV…", self._open_csv))
-        self.warnings = _button("Avisos de datos", self._show_warnings)
-        self.compare_button = _button("Comparar escenarios…", lambda: self._safe(self._open_compare))
-        self.report_button = _button("Exportar reporte…", lambda: self._safe(self._export))
-        for button in (self.warnings, self.compare_button, self.report_button):
-            toolbar.addWidget(button)
-        toolbar.addStretch()
+        self.warnings = _button("Avisos", self._show_warnings)
+        toolbar.addWidget(self.warnings)
+        self.search_box = QWidget()
+        search_layout = QHBoxLayout(self.search_box)
+        search_layout.setContentsMargins(7, 0, 0, 0)
         self.search = QLineEdit(placeholderText="Tubería, ej. P25")
-        self.search.setMaximumWidth(168)
+        self.search.setMaximumWidth(145)
         self.search.returnPressed.connect(lambda: self._safe(self._search))
         self.search_shortcut = QShortcut(QKeySequence("Ctrl+F"), self)
-        self.search_shortcut.activated.connect(self.search.setFocus)
-        toolbar.addWidget(self.search)
-        toolbar.addWidget(_button("Buscar", lambda: self._safe(self._search), primary=True))
+        self.search_shortcut.activated.connect(self._focus_search)
+        search_layout.addWidget(self.search)
+        search_layout.addWidget(_button("Buscar", lambda: self._safe(self._search), primary=True))
+        toolbar.addWidget(self.search_box)
         work.addLayout(toolbar)
 
+        self.pages = QStackedWidget()
+        self.simulation_page = self._build_simulation_page()
+        self.comparison = ComparisonPanel(self.app.compare_scenarios, self._params)
+        self.reports_page = self._build_reports_page()
+        for page in (self.simulation_page, self.comparison, self.reports_page):
+            self.pages.addWidget(page)
+        work.addWidget(self.pages, 1)
+        work.addWidget(self._playback_bar())
+        self.setStatusBar(QStatusBar())
+        self._show_page("simulation")
+
+    def _build_simulation_page(self):
         body = QSplitter(Qt.Orientation.Horizontal)
         study = QSplitter(Qt.Orientation.Vertical)
         self.network = NetworkPanel()
@@ -160,7 +150,6 @@ class SewerWindow(QMainWindow):
         network_layout = QVBoxLayout(network_area)
         network_layout.setContentsMargins(0, 0, 0, 0)
         network_layout.addWidget(self.network, 1)
-        network_layout.addWidget(self._playback_bar())
         study.addWidget(network_area)
 
         results = QSplitter(Qt.Orientation.Horizontal)
@@ -169,9 +158,7 @@ class SewerWindow(QMainWindow):
         results.addWidget(self.series)
         ranking, rank_layout = _card()
         rank_head = QHBoxLayout()
-        rank_title = QLabel("Picos de utilización")
-        rank_title.setProperty("role", "section")
-        rank_head.addWidget(rank_title, 1)
+        rank_head.addWidget(heading("Picos de utilización"), 1)
         self.only_overloaded = QCheckBox("Solo sobrecargas")
         self.only_overloaded.toggled.connect(self._fill_ranking)
         rank_head.addWidget(self.only_overloaded)
@@ -221,9 +208,10 @@ class SewerWindow(QMainWindow):
             self.inspect_values[field] = value
             details.addRow(label, value)
         inspector_layout.addLayout(details)
-        self.route_note = QLabel()
-        self.route_note.setWordWrap(True)
+        self.route_note = label_style(QLabel(), color=p.UPSTREAM)
+        self.downstream_note = label_style(QLabel(), color=p.DOWNSTREAM)
         inspector_layout.addWidget(self.route_note)
+        inspector_layout.addWidget(self.downstream_note)
         inspector_layout.addStretch()
         side.addTab(self.inspector, "Tubería")
         side.setMinimumWidth(285)
@@ -232,9 +220,54 @@ class SewerWindow(QMainWindow):
         body.setStretchFactor(0, 5)
         body.setStretchFactor(1, 1)
         body.setSizes([990, 320])
-        work.addWidget(body)
-        outer.addLayout(work, 1)
-        self.setStatusBar(QStatusBar())
+        return body
+
+    def _build_reports_page(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 0, 0, 0)
+        card, card_layout = _card()
+        card_layout.addWidget(heading("Última simulación"))
+        self.report_summary = label_style(QLabel(), color=p.MUTED)
+        self.report_summary.setWordWrap(True)
+        card_layout.addWidget(self.report_summary)
+        self.report_button = _button("Exportar reporte…", lambda: self._safe(self._export), primary=True)
+        card_layout.addWidget(self.report_button, 0, Qt.AlignmentFlag.AlignLeft)
+        self.report_destination = label_style(QLabel(), color=p.MUTED)
+        self.report_destination.setWordWrap(True)
+        self.report_destination.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        card_layout.addWidget(self.report_destination)
+        layout.addWidget(card)
+
+        contents, list_layout = _card()
+        list_layout.addWidget(heading("Archivos que se generan"))
+        for description in (
+            "Reporte en texto con los picos de utilización y el balance de agua.",
+            "Resumen, tuberías críticas e historial de caudales en CSV.",
+            "Comparación de utilización y volúmenes cuando corresponde al escenario exportado.",
+        ):
+            detail = QLabel(description)
+            detail.setWordWrap(True)
+            list_layout.addWidget(detail)
+        layout.addWidget(contents)
+        layout.addStretch()
+        return page
+
+    def _show_page(self, page):
+        title, widget = {
+            "simulation": ("Red de alcantarillado", self.simulation_page),
+            "comparison": ("Comparación de escenarios", self.comparison),
+            "reports": ("Reportes de simulación", self.reports_page),
+        }[page]
+        self.nav_buttons[page].setChecked(True)
+        self.pages.setCurrentWidget(widget)
+        self.page_title.setText(title)
+        self.search_box.setVisible(page == "simulation")
+        self._update_animation()
+
+    def _focus_search(self):
+        self._show_page("simulation")
+        self.search.setFocus()
 
     def _simulation(self):
         box = QWidget()
@@ -253,8 +286,7 @@ class SewerWindow(QMainWindow):
         return box
 
     def _playback_bar(self):
-        timeline = QFrame()
-        timeline.setProperty("card", True)
+        timeline = Surface()
         row = QHBoxLayout(timeline)
         row.setContentsMargins(9, 5, 9, 5)
         self.pause = _button("Pausar", self.playback.pause)
@@ -267,8 +299,7 @@ class SewerWindow(QMainWindow):
         self.slider.setToolTip("Seleccionar un instante de la simulación")
         self.slider.valueChanged.connect(self._seek)
         row.addWidget(self.slider, 1)
-        self.clock = QLabel("0 min")
-        self.clock.setProperty("role", "time")
+        self.clock = heading("0 min", 12, p.PRIMARY)
         self.clock.setMinimumWidth(186)
         self.clock.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         row.addWidget(self.clock)
@@ -282,9 +313,8 @@ class SewerWindow(QMainWindow):
         levels = [(level.color, level.range_text, level.description) for level in LEVELS]
         levels.append((NO_DATA_COLOR, "—", "Sin simulación"))
         for index, (color, bounds, label) in enumerate(levels, start=1):
-            chip = QFrame()
+            chip = Surface(background=color, border=None, radius=3)
             chip.setFixedSize(12, 12)
-            chip.setStyleSheet(f"background: {color}; border-radius: 3px")
             grid.addWidget(chip, index, 0)
             grid.addWidget(QLabel(bounds), index, 1)
             grid.addWidget(QLabel(label), index, 2)
@@ -308,8 +338,8 @@ class SewerWindow(QMainWindow):
             self._safe(lambda: self.load_data(folder))
 
     def load_data(self, path):
-        if self._comparison is not None:
-            self._comparison.close()
+        self.comparison.set_scenarios([])
+        self.report_destination.clear()
         self.playback.clear()
         self.history = self.frame = self.selected = None
         self._peaks.clear()
@@ -331,8 +361,10 @@ class SewerWindow(QMainWindow):
             return
         dataset = self.app.dataset
         self.network.canvas.set_network(self.app.layout, dataset.pipes, dataset.sources, dataset.sinks, self.app.paths)
-        self.network_stats.setText(f"{len(dataset.node_ids())} nodos   ·   {len(dataset.pipes)} tuberías")
-        for scenario_id, label in self.app.scenario_choices():
+        self.network_stats.setText(f"{len(dataset.node_ids())} nodos · {len(dataset.pipes)} tuberías")
+        choices = self.app.scenario_choices()
+        self.comparison.set_scenarios(choices)
+        for scenario_id, label in choices:
             self.scenario.addItem(label, scenario_id)
         light_rain = self.scenario.findData("2")
         self.scenario.setCurrentIndex(max(light_rain, 0))
@@ -353,6 +385,7 @@ class SewerWindow(QMainWindow):
             raise InputValidationError("Selecciona un escenario de lluvia.")
         params = self._params()
         self.history = self.app.run_simulation(scenario, params)
+        self.report_destination.clear()
         self._peaks = critical_pipes(self.history)
         self._peak_index = {row.pipe_id: row for row in self._peaks}
         with QSignalBlocker(self.slider):
@@ -386,16 +419,28 @@ class SewerWindow(QMainWindow):
         self.slider.setEnabled(self.history is not None)
         for control in (self.duration, self.interval, self.scenario):
             control.setEnabled(loaded and idle)
-        self.compare_button.setEnabled(loaded)
         self.warnings.setEnabled(self.app.report is not None)
-        self.report_button.setEnabled(self.app.last_run is not None)
+        self._refresh_report()
         self._update_animation()
         messages = {PlaybackState.RUNNING: "Simulación en curso", PlaybackState.PAUSED: "Simulación en pausa",
                     PlaybackState.FINISHED: "Simulación terminada", PlaybackState.READY: "Listo para reproducir"}
         self.statusBar().showMessage(messages.get(state, "Abre el Excel o los CSV del docente"))
 
+    def _refresh_report(self):
+        run = self.app.last_run
+        self.report_button.setEnabled(run is not None)
+        if run is None:
+            self.report_summary.setText("Ejecuta un escenario desde Simulación para habilitar la exportación.")
+        else:
+            self.report_summary.setText(
+                f"Escenario {run.scenario.id} · {run.scenario.intensity_mm_h:g} mm/h · "
+                f"{run.params.duration_min:g} min · intervalo de {run.params.step_min:g} min"
+            )
+
     def _update_animation(self):
-        self.network.canvas.set_flow(self.network.flow.isChecked(), self.playback.state is PlaybackState.RUNNING)
+        visible = self.pages.currentWidget() is self.simulation_page
+        playing = self.playback.state is PlaybackState.RUNNING
+        self.network.canvas.set_flow(self.network.flow.isChecked(), visible and playing)
 
     def _refresh_selection(self):
         self.series.set_series(self.history, self.app.pipe(self.selected))
@@ -428,12 +473,11 @@ class SewerWindow(QMainWindow):
         upstream, downstream = set(), set()
         if self.selected is not None and self.network.connections.isChecked():
             upstream, downstream = self.app.pipe_connections(self.selected)
-            self.route_note.setText(
-                f'<span style="color:{p.UPSTREAM}">Aguas arriba: {len(upstream)}</span>'
-                f' · <span style="color:{p.DOWNSTREAM}">Aguas abajo: {len(downstream)}</span>'
-            )
+            self.route_note.setText(f"Aguas arriba: {len(upstream)}")
+            self.downstream_note.setText(f"Aguas abajo: {len(downstream)}")
         else:
             self.route_note.clear()
+            self.downstream_note.clear()
         self.network.canvas.select_pipe(self.selected, upstream, downstream, reveal=reveal)
 
     def _show_inspector(self):
@@ -502,23 +546,13 @@ class SewerWindow(QMainWindow):
                 self.playback.pause()
             self.playback.seek(min(max(step, 0), self.playback.last_step))
 
-    def _open_compare(self):
-        if self._comparison is not None and self._comparison.isVisible():
-            self._comparison.raise_()
-            return
-        self._comparison = ComparisonDialog(self, self.app.scenario_choices(), self._params(), self.app.compare_scenarios)
-        self._comparison.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        self._comparison.finished.connect(self._comparison_closed)
-        self._comparison.show()
-
-    def _comparison_closed(self):
-        self._comparison = None
-
     def _export(self):
         folder = QFileDialog.getExistingDirectory(self, "Guardar reporte")
         if folder:
             destination, files = self.app.export_report(folder)
-            self.statusBar().showMessage(f"{len(files)} archivos guardados en {destination}")
+            message = f"{len(files)} archivos guardados en {destination}"
+            self.report_destination.setText(message)
+            self.statusBar().showMessage(message)
 
     def closeEvent(self, event):
         self.playback.dispose()
