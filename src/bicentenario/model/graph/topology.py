@@ -18,6 +18,7 @@ __all__ = [
     "dead_ends",
     "detect_cycles",
     "has_cycle",
+    "connected_pipes",
     "reachable_from_sources",
     "reachable_to",
     "reachable_to_sinks",
@@ -75,6 +76,24 @@ def reachable_to_sinks(
 ) -> set[str]:
     """Nodos desde los que se puede llegar a algún sumidero."""
     return reachable_to(graph, graph.sinks() if sinks is None else sinks)
+
+
+def connected_pipes(graph: DirectedGraph, pipe_id: str) -> tuple[set[str], set[str]]:
+    """IDs de las tuberías que alimentan o reciben agua de la tubería elegida."""
+    selected = graph.get_pipe(pipe_id)
+    if selected is None:
+        return set(), set()
+    upstream_nodes = reachable_to(graph, [selected.from_node])
+    downstream_nodes = reachable_from(graph, [selected.to_node])
+    upstream = set()
+    downstream = set()
+    for pipe in graph.pipes():
+        if pipe.id != pipe_id:
+            if pipe.to_node in upstream_nodes:
+                upstream.add(pipe.id)
+            if pipe.from_node in downstream_nodes:
+                downstream.add(pipe.id)
+    return upstream, downstream
 
 
 def dead_ends(graph: DirectedGraph, sinks: Iterable[object] | None = None) -> set[str]:

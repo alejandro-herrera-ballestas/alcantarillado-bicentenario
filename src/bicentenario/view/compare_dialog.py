@@ -106,7 +106,15 @@ class CompareDialog(tk.Toplevel):
         self.show_result(result)
 
     def show_result(self, result) -> None:
-        self.summary_var.set(result.summary())
+        lines = [result.summary()]
+        if result.volumes_a is not None and result.volumes_b is not None:
+            a, b = result.volumes_a, result.volumes_b
+            lines.extend((
+                f"Descargado (m³, A → B): {a.discharged_m3:,.2f} → {b.discharged_m3:,.2f}",
+                f"Retenido en pozos (m³): {a.stored_m3:,.2f} → {b.stored_m3:,.2f}",
+                f"En tránsito al final (m³): {a.in_transit_m3:,.2f} → {b.in_transit_m3:,.2f}",
+            ))
+        self.summary_var.set("\n".join(lines))
         self.tree.delete(*self.tree.get_children())
         for pipe_id, a_pct, b_pct, delta in result.to_rows():
             self.tree.insert("", "end", iid=pipe_id,

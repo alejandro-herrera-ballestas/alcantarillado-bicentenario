@@ -9,13 +9,14 @@ prueba o un script.
 from __future__ import annotations
 
 import csv
+import math
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 from bicentenario.model.algorithms.critical_pipes import critical_pipes
 from bicentenario.model.algorithms.mass_balance import MassBalanceReport
-from bicentenario.model.algorithms.scenario_comparison import ScenarioComparison
+from bicentenario.model.algorithms.scenario_comparison import ScenarioComparison, ScenarioVolumes, scenario_volumes
 from bicentenario.model.ordering import natural_key
 
 __all__ = ["write_csv_report", "write_report"]
@@ -53,6 +54,26 @@ def _critical_rows(history: object, critical: Any) -> list[Any]:
     return list(critical)
 
 
+_VOLUME_FIELDS = (
+    ("lluvia_acumulada_m3", "Lluvia acumulada", "rainfall_m3"),
+    ("descargado_m3", "Descargado", "discharged_m3"),
+    ("retenido_en_pozos_m3", "Retenido en pozos", "stored_m3"),
+    ("en_transito_m3", "En tránsito", "in_transit_m3"),
+)
+
+
+def _capacity_reached(row) -> bool:
+    return math.isclose(row.max_utilization_pct, 100.0, rel_tol=0.0, abs_tol=1e-9)
+
+
+def _volume_values(volumes: ScenarioVolumes):
+    return [getattr(volumes, field) for _, _, field in _VOLUME_FIELDS]
+
+
+def _format_measure(value) -> str:
+    return "" if value is None else f"{value:.9f}"
+
+
 def write_report(
     path: str | Path,
     *,
@@ -81,6 +102,7 @@ def write_report(
     overloaded = [row for row in rows if getattr(row, "overloaded", False)]
     pipe_count = max((len(getattr(s, "pipes", {})) for s in snapshots), default=0)
     auto_critical = critical is None
+    times = {getattr(frame, "step", n): frame.time_min for n, frame in enumerate(snapshots)}
 
     lines = [
         "=" * 72,
@@ -109,7 +131,7 @@ def write_report(
         "-" * 72,
         "TUBERÍAS CRÍTICAS (por utilización máxima)",
         "-" * 72,
-        f"{'Tubería':<10}{'Máx. %':>10}{'Paso':>7}{'Nivel':>16}",
+        f"{'Tubería':<10}{'Máx. %':>10}{'Paso':>7}{'Minuto':>9}  Nivel",
     ]
     if rows:
         for row in rows:
@@ -117,7 +139,7 @@ def write_report(
                 f"{str(getattr(row, 'pipe_id', '?')):<10}"
                 f"{float(getattr(row, 'max_utilization_pct', 0.0)):>10.2f}"
                 f"{int(getattr(row, 'peak_step', 0)):>7}"
-                f"{str(getattr(row, 'level', '?')):>16}"
+                f"{times.get(row.peak_step, float(row.peak_step)):>9.2f}  {row.label}"
             )
     else:
         lines.append("(sin datos)")
@@ -131,11 +153,18 @@ def write_report(
         "SOBRECARGA",
         "-" * 72,
         f"Tuberías que superaron el 100 % de su capacidad: {len(overloaded)}",
+        f"Tuberías cuyo máximo fue 100 %: {sum(_capacity_reached(row) for row in rows)}",
     ]
     if overloaded:
         lines.append("IDs: " + ", ".join(
             sorted((str(getattr(row, "pipe_id")) for row in overloaded), key=natural_key)
         ))
+
+    volumes = scenario_volumes(snapshots)
+    if volumes is not None:
+        lines += ["", "-" * 72, "VOLUMEN DE AGUA (m³)", "-" * 72]
+        for (_, label, _), value in zip(_VOLUME_FIELDS, _volume_values(volumes)):
+            lines.append(f"{label}: {value:.6f}")
 
     if balance is not None:
         lines += ["", "-" * 72, "BALANCE DE MASA", "-" * 72, balance.summary()]
@@ -149,6 +178,11 @@ def write_report(
             "", "-" * 72, "COMPARACIÓN DE ESCENARIOS", "-" * 72,
             comparison.summary(),
         ]
+        if comparison.volumes_a is not None and comparison.volumes_b is not None:
+            for (_, label, _), a, b in zip(
+                _VOLUME_FIELDS, _volume_values(comparison.volumes_a), _volume_values(comparison.volumes_b)
+            ):
+                lines.append(f"  {label}: {a:.6f} → {b:.6f} m³ (B − A: {b - a:+.6f})")
         for row in comparison.per_pipe[:15]:
             lines.append(
                 f"  {row.pipe_id:<8} {row.a_pct:8.2f} % → {row.b_pct:8.2f} % "
@@ -171,6 +205,7 @@ def write_csv_report(
     critical: Any = None,
     comparison: ScenarioComparison | None = None,
     include_history: bool = True,
+    graph: object | None = None,
 ) -> list[Path]:
     """Escribe CSVs separados y devuelve las rutas creadas, en orden fijo.
 
@@ -184,6 +219,10 @@ def write_csv_report(
     snapshots = _snapshots(history)
     rows = _critical_rows(history, critical)
 
+    times = {getattr(frame, "step", n): frame.time_min for n, frame in enumerate(snapshots)}
+    volumes = scenario_volumes(snapshots)
+    capacities = {pipe.id: pipe.qmax for pipe in graph.pipes()} if graph is not None else {}
+
     summary_path = folder / "resumen.csv"
     with summary_path.open("w", newline="", encoding="utf-8") as handle:
         writer = csv.writer(handle)
@@ -195,13 +234,17 @@ def write_csv_report(
             "tuberias_sobrecapacidad",
             sum(1 for row in rows if getattr(row, "overloaded", False)),
         ])
+        writer.writerow(["tuberias_maximo_100_pct", sum(_capacity_reached(row) for row in rows)])
+        if volumes is not None:
+            for (key, _, _), value in zip(_VOLUME_FIELDS, _volume_values(volumes)):
+                writer.writerow([key, _format_measure(value)])
     written.append(summary_path)
 
     critical_path = folder / "tuberias_criticas.csv"
     with critical_path.open("w", newline="", encoding="utf-8") as handle:
         writer = csv.writer(handle)
         writer.writerow([
-            "pipe_id", "max_utilizacion_pct", "peak_step", "sobrecargada", "nivel"
+            "pipe_id", "max_utilizacion_pct", "peak_step", "sobrecargada", "nivel", "minuto_pico", "estado"
         ])
         for row in sorted(rows, key=lambda item: natural_key(getattr(item, "pipe_id", ""))):
             writer.writerow([
@@ -210,6 +253,8 @@ def write_csv_report(
                 int(getattr(row, "peak_step", 0)),
                 "si" if getattr(row, "overloaded", False) else "no",
                 getattr(row, "level", ""),
+                _format_measure(times.get(row.peak_step)),
+                row.label,
             ])
     written.append(critical_path)
 
@@ -223,20 +268,40 @@ def write_csv_report(
                     pipe_id, f"{a_pct:.6f}", f"{b_pct:.6f}", f"{delta_pct:.6f}"
                 ])
         written.append(comparison_path)
+        if comparison.volumes_a is not None and comparison.volumes_b is not None:
+            volumes_path = folder / "volumenes_escenarios.csv"
+            with volumes_path.open("w", newline="", encoding="utf-8") as handle:
+                writer = csv.writer(handle)
+                writer.writerow(["indicador", "unidad", comparison.name_a, comparison.name_b, "diferencia_b_menos_a"])
+                for (key, _, _), a, b in zip(
+                    _VOLUME_FIELDS, _volume_values(comparison.volumes_a), _volume_values(comparison.volumes_b)
+                ):
+                    writer.writerow([key, "m³", _format_measure(a), _format_measure(b), _format_measure(b - a)])
+            written.append(volumes_path)
 
     if include_history:
         history_path = folder / "historial_utilizacion.csv"
         with history_path.open("w", newline="", encoding="utf-8") as handle:
             writer = csv.writer(handle)
-            writer.writerow(["paso", "tiempo_min", "pipe_id", "utilizacion_pct"])
+            writer.writerow([
+                "paso", "tiempo_min", "pipe_id", "utilizacion_pct",
+                "caudal_solicitado_m3_s", "caudal_transportado_m3_s", "capacidad_m3_s",
+                "volumen_en_transito_m3", "volumen_retenido_atribuido_m3",
+            ])
             for snapshot in snapshots:
                 step = int(getattr(snapshot, "step", 0))
                 time_min = float(getattr(snapshot, "time_min", step))
                 pipes: Mapping[str, object] = getattr(snapshot, "pipes", {})  # type: ignore[assignment]
+                has_volumes = getattr(snapshot, "rainfall_m3", None) is not None
                 for pipe_id in sorted(pipes, key=natural_key):
+                    state = pipes[pipe_id]
                     writer.writerow([
-                        step, f"{time_min:.6f}", pipe_id,
-                        f"{_pipe_pct(pipes[pipe_id]):.6f}",
+                        step, f"{time_min:.6f}", pipe_id, f"{_pipe_pct(state):.6f}",
+                        _format_measure(getattr(state, "requested_m3_s", getattr(state, "flow", None))),
+                        _format_measure(state.transported_m3_s if has_volumes else None),
+                        _format_measure(capacities.get(pipe_id)),
+                        _format_measure(state.in_transit_m3 if has_volumes else None),
+                        _format_measure(state.excess if has_volumes else None),
                     ])
         written.append(history_path)
 

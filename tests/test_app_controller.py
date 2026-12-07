@@ -4,6 +4,7 @@ simulación, comparación de escenarios y reporte TXT/CSV
 
 from __future__ import annotations
 
+import csv
 import sys
 from pathlib import Path
 
@@ -235,6 +236,92 @@ def test_export_includes_the_comparison_only_when_it_involves_the_exported_scena
     app.compare_scenarios("3", "5", params("20", "1"))     # otros parámetros: ya no corresponde
     _, files = app.export_report(tmp_path / "c")
     assert "comparacion_escenarios.csv" not in {f.name for f in files}
+
+
+def test_export_flows_and_volumes_match_the_same_snapshot(app, tmp_path):
+    sim_params = params("120", "1")
+    history = app.run_simulation("2", sim_params)
+    comparison = app.compare_scenarios("2", "5", sim_params)
+    folder, _ = app.export_report(tmp_path)
+
+    def rows(name):
+        with (folder / name).open(encoding="utf-8", newline="") as handle:
+            return list(csv.DictReader(handle))
+
+    peak = next(row for row in rows("tuberias_criticas.csv") if row["pipe_id"] == "P31")
+    step = int(peak["peak_step"])
+    frame = history.get_at(step)
+    row = next(row for row in rows("historial_utilizacion.csv")
+               if row["pipe_id"] == "P31" and int(row["paso"]) == step)
+    state = frame.pipes["P31"]
+    assert float(peak["minuto_pico"]) == float(row["tiempo_min"]) == frame.time_min == 1.0
+    assert float(row["utilizacion_pct"]) == pytest.approx(state.utilization_pct)
+    assert float(row["caudal_solicitado_m3_s"]) == pytest.approx(state.requested_m3_s)
+    assert float(row["caudal_transportado_m3_s"]) == pytest.approx(state.transported_m3_s)
+    assert float(row["capacidad_m3_s"]) == pytest.approx(app.pipe("P31").qmax)
+    assert float(row["volumen_en_transito_m3"]) == pytest.approx(state.in_transit_m3)
+    assert float(row["volumen_retenido_atribuido_m3"]) == pytest.approx(state.excess)
+
+    summary = {row["indicador"]: row["valor"] for row in rows("resumen.csv")}
+    assert int(summary["tuberias_maximo_100_pct"]) == 3
+    assert float(summary["descargado_m3"]) == pytest.approx(1432.955755, abs=1e-6)
+    assert float(summary["retenido_en_pozos_m3"]) == pytest.approx(comparison.volumes_a.stored_m3)
+    retention = next(row for row in rows("volumenes_escenarios.csv")
+                     if row["indicador"] == "retenido_en_pozos_m3")
+    assert float(retention[comparison.name_a]) == pytest.approx(comparison.volumes_a.stored_m3)
+    assert float(retention[comparison.name_b]) == pytest.approx(comparison.volumes_b.stored_m3)
+    assert float(retention["diferencia_b_menos_a"]) == pytest.approx(
+        comparison.volumes_b.stored_m3 - comparison.volumes_a.stored_m3
+    )
+
+
+def test_search_enables_peak_even_when_the_pipe_is_filtered_out():
+    tk = pytest.importorskip("tkinter")
+    from bicentenario.view.main_window import MainWindow
+
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        pytest.skip(f"Tk no tiene pantalla disponible: {exc}")
+    root.withdraw()
+    try:
+        window = MainWindow(root)
+        window._load(DATA)
+        window.controls.scenario_box.current(1)
+        window.controls.duration_var.set("120")
+        window._start()
+        window.playback.pause()
+        window.playback.seek(120)
+        assert window.critical.peak_btn.instate(["disabled"])
+
+        window.critical.only_overloads.set(True)
+        window.critical._render_rows()
+        window.search_var.set("p34")
+        window._search_pipe()
+        root.update_idletasks()
+        assert window.graph.selected == "P34"
+        assert not window.critical.tree.exists("P34")
+        assert window.critical.peak_btn.instate(["!disabled"])
+        window.critical.peak_btn.invoke()
+        assert window.playback.step == 9
+        assert window.pipe_info._vars["time"].get() == "t = 9 min"
+    finally:
+        root.destroy()
+
+
+def test_pipe_connections_follow_edge_direction():
+    from bicentenario.model.domain.pipe import Pipe
+    from bicentenario.model.graph.directed_graph import DirectedGraph
+    from bicentenario.model.graph.topology import connected_pipes
+
+    graph = DirectedGraph()
+    for pipe_id, start, end in (
+        ("P1", "A", "B"), ("P2", "B", "C"), ("P3", "C", "D"),
+        ("P4", "A", "X"), ("P5", "Y", "C"),
+    ):
+        graph.add_pipe(Pipe(pipe_id, start, end, 0.3, 0.015, 0.01, 1.0, 10.0))
+
+    assert connected_pipes(graph, "P2") == ({"P1"}, {"P3"})
 
 
 def test_export_to_an_impossible_folder_gives_a_clear_error(app, tmp_path):

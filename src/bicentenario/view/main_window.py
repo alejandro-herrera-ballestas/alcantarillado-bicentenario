@@ -18,6 +18,9 @@ from bicentenario.controller.simulation_controller import PlaybackController, Pl
 from bicentenario.errors import BicentenarioError, InputValidationError, InvalidStateError
 from bicentenario.io.records import Severity
 from bicentenario.io.validators import validate_simulation_params
+from bicentenario.model.algorithms.critical_pipes import critical_pipes
+from bicentenario.model.simulation.snapshot import Snapshot
+from bicentenario.view.flow_chart import show_flow_chart
 from bicentenario.view.color_scale import classify, utilization_color
 from bicentenario.view.compare_dialog import CompareDialog
 from bicentenario.view.graph_view import GraphView
@@ -46,7 +49,7 @@ class MainWindow:
         self.playback = PlaybackController(root, self._on_frame, self._on_state,
                                            interval_ms=PLAYBACK_INTERVAL_MS)
         self._history = None
-        self._frame: dict[str, float] | None = None
+        self._frame: Snapshot | None = None
         self._step_min = 1.0
         self._scenario_label = ""
         self._compare_dialog: CompareDialog | None = None
@@ -105,7 +108,8 @@ class MainWindow:
         bottom = ttk.Frame(left)
         bottom.grid(row=1, column=0, sticky="ew", pady=(6, 0))
         bottom.columnconfigure(0, weight=1)
-        self.critical = CriticalTable(bottom, on_select=self._critical_chosen)
+        self.critical = CriticalTable(bottom, on_select=self._critical_chosen,
+                                      on_peak=lambda row: self._safe(self._go_to_peak, row))
         self.critical.grid(row=0, column=0, sticky="ew")
         self.summary = SummaryPanel(bottom)
         self.summary.grid(row=0, column=1, sticky="ns", padx=(6, 0))
@@ -121,7 +125,9 @@ class MainWindow:
             on_seek=lambda step: self._safe(self.playback.seek, step))
         self.controls.pack(fill="x")
         LegendPanel(side).pack(fill="x", pady=6)
-        self.pipe_info = PipeInfoPanel(side)
+        self.pipe_info = PipeInfoPanel(
+            side, on_connections=self._refresh_connections, on_chart=self._show_chart,
+        )
         self.pipe_info.pack(fill="x")
 
         # --- barra de estado
@@ -147,6 +153,7 @@ class MainWindow:
         self._history, self._frame = None, None
         self.graph.select_pipe(None)
         self.pipe_info.clear()
+        self.critical.select_pipe(None)
         self.critical.set_rows([])
         try:
             report = self.app.load(path)
@@ -198,6 +205,7 @@ class MainWindow:
         self._history = history
         self._step_min = params.step_min
         self._scenario_label = self.controls.scenario_var.get()
+        self.critical.set_rows(critical_pipes(history), step_min=params.step_min)
         self.playback.load(history)
         self.controls.set_range(self.playback.last_step)
         self.playback.start()
@@ -212,8 +220,6 @@ class MainWindow:
         self.controls.set_position(step)
         self._refresh_pipe_info()
         self._refresh_summary(step, frame)
-        if self._history is not None and hasattr(self._history, "critical_rows"):
-            self.critical.set_rows(self._history.critical_rows(step))
 
     def _on_state(self, state: PlaybackState) -> None:
         self.controls.apply_state(self.app.loaded, state)
@@ -226,7 +232,7 @@ class MainWindow:
         if state in messages:
             self._status(messages[state] + (f"  [{DEMO_NOTICE}]" if DEMO_MODE else ""))
 
-    def _refresh_summary(self, step: int, frame: dict[str, float]) -> None:
+    def _refresh_summary(self, step: int, frame: Snapshot) -> None:
         over = sum(1 for pct in frame.values() if classify(pct).key == "exceeded")
         worst_id, worst_pct = max(frame.items(), key=lambda item: (item[1], item[0]))
         lines = [
@@ -235,6 +241,8 @@ class MainWindow:
             f"Tuberías sobre su capacidad (>100 %): {over} de {len(frame)}",
             f"Mayor utilización ahora: {worst_id} ({worst_pct:.1f} %)",
         ]
+        if frame.rainfall_m3 is not None:
+            lines.append(f"Descarga del intervalo: {frame.discharged_m3:.3f} m³")
         if DEMO_MODE:
             lines += ["", DEMO_NOTICE]
         self.summary.set_text("\n".join(lines))
@@ -277,16 +285,38 @@ class MainWindow:
             self._compare_dialog.close()
 
     def _pipe_clicked(self, pipe_id: str | None) -> None:
+        self.critical.select_pipe(pipe_id)
+        self._refresh_connections()
         self._refresh_pipe_info()
 
     def _critical_chosen(self, pipe_id: str) -> None:
         self.graph.select_pipe(pipe_id)
-        self._refresh_pipe_info()
+        self.graph.reveal_pipe(pipe_id)
+        self._pipe_clicked(pipe_id)
+
+    def _go_to_peak(self, row) -> None:
+        if self.playback.state is PlaybackState.RUNNING:
+            self.playback.pause()
+        self._critical_chosen(row.pipe_id)
+        self.playback.seek(row.peak_step)
 
     def _search_pipe(self) -> None:
-        pipe_id = self.app.find_pipe(self.search_var.get())       # lanza si está vacío o no existe
-        self.graph.select_pipe(pipe_id)
-        self._refresh_pipe_info()
+        self._critical_chosen(self.app.find_pipe(self.search_var.get()))
+
+    def _refresh_connections(self) -> None:
+        pipe_id = self.graph.selected
+        visible = pipe_id is not None and self.pipe_info.show_connections.get()
+        upstream, downstream = self.app.pipe_connections(pipe_id) if visible else (set(), set())
+        self.graph.set_route_highlights(upstream, downstream)
+        self.pipe_info.set_connection_counts(len(upstream), len(downstream), visible=visible)
+
+    def _show_chart(self) -> None:
+        pipe_id = self.graph.selected
+        if pipe_id is not None and self._history is not None:
+            show_flow_chart(
+                self.root, self.app.pipe(pipe_id), self._history,
+                self.playback.step, self._scenario_label,
+            )
 
     def _refresh_pipe_info(self) -> None:
         pipe_id = self.graph.selected
@@ -294,11 +324,13 @@ class MainWindow:
         if pipe is None:
             self.pipe_info.clear()
             return
-        time_text, pct = None, None
-        if self._frame is not None:
-            pct = self._frame.get(pipe.id)
-            time_text = f"t = {self.playback.step * self._step_min:g} min"
-        self.pipe_info.show(pipe, time_text=time_text, pct=pct)
+        frame = self._frame
+        time_text = f"t = {frame.time_min:g} min" if frame is not None else None
+        state = frame.pipes.get(pipe.id) if frame is not None else None
+        self.pipe_info.show(
+            pipe, time_text=time_text, pct=state.utilization_pct if state is not None else None,
+            state=state,
+        )
 
     def _status(self, text: str) -> None:
         self.status_var.set(text)

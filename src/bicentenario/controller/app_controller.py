@@ -22,6 +22,7 @@ from bicentenario.model.algorithms.scenario_comparison import (
 )
 from bicentenario.model.algorithms.search import find_pipe as find_pipe_in_graph
 from bicentenario.model.graph.directed_graph import DirectedGraph
+from bicentenario.model.graph.topology import connected_pipes
 from bicentenario.model.simulation.simulator import Simulator
 from bicentenario.view.graph_layout import layered_layout
 
@@ -115,6 +116,10 @@ class AppController:
         self._require_loaded()
         return find_pipe_in_graph(self.graph, text).id
 
+    def pipe_connections(self, pipe_id: str) -> tuple[set[str], set[str]]:
+        self._require_loaded()
+        return connected_pipes(self.graph, pipe_id)
+
     def scenario_choices(self) -> list[tuple[str, str]]:
         """Pares ``(id, texto)`` para el selector de escenarios (RF04)."""
         dataset = self._require_loaded()
@@ -198,6 +203,7 @@ class AppController:
                 comparison=comparison, balance=balance)
             csv_files = write_csv_report(
                 out_dir, history=run.history, scenario=run.scenario, critical=critical,
+                graph=self.graph,
                 comparison=comparison)
         except OSError as exc:
             raise InvalidStateError(

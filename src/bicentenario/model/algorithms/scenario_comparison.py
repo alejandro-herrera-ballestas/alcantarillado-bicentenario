@@ -6,12 +6,13 @@ interfaz. La vista o el exportador deciden después cómo presentarlos.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
-from bicentenario.model.algorithms.critical_pipes import max_utilization_per_pipe
+from bicentenario.model.algorithms.critical_pipes import classify_utilization, max_utilization_per_pipe
 from bicentenario.model.ordering import natural_key
 
-__all__ = ["PipeDelta", "ScenarioComparison", "compare_scenarios"]
+__all__ = ["PipeDelta", "ScenarioComparison", "ScenarioVolumes", "compare_scenarios", "scenario_volumes"]
 
 
 @dataclass(frozen=True)
@@ -29,6 +30,29 @@ class PipeDelta:
 
 
 @dataclass(frozen=True)
+class ScenarioVolumes:
+    """Balance acumulado y volúmenes pendientes al final del escenario, en m³."""
+
+    rainfall_m3: float
+    discharged_m3: float
+    stored_m3: float
+    in_transit_m3: float
+
+
+def scenario_volumes(history) -> ScenarioVolumes | None:
+    snapshots = list(history)
+    if not snapshots or any(getattr(snapshot, "rainfall_m3", None) is None for snapshot in snapshots):
+        return None
+    final = snapshots[-1]
+    return ScenarioVolumes(
+        rainfall_m3=math.fsum(snapshot.rainfall_m3 for snapshot in snapshots),
+        discharged_m3=math.fsum(snapshot.discharged_m3 for snapshot in snapshots),
+        stored_m3=math.fsum(node.stored for node in final.nodes.values()),
+        in_transit_m3=math.fsum(pipe.in_transit_m3 for pipe in final.pipes.values()),
+    )
+
+
+@dataclass(frozen=True)
 class ScenarioComparison:
     """Resumen comparativo de dos escenarios."""
 
@@ -39,6 +63,8 @@ class ScenarioComparison:
     overloaded_a: int
     overloaded_b: int
     per_pipe: tuple[PipeDelta, ...]
+    volumes_a: ScenarioVolumes | None = None
+    volumes_b: ScenarioVolumes | None = None
 
     @property
     def max_pct_a(self) -> float:
@@ -107,7 +133,9 @@ def compare_scenarios(
         name_b=name_b,
         steps_a=len(history_a),  # type: ignore[arg-type]
         steps_b=len(history_b),  # type: ignore[arg-type]
-        overloaded_a=sum(1 for value, _ in maxima_a.values() if value > 100.0),
-        overloaded_b=sum(1 for value, _ in maxima_b.values() if value > 100.0),
+        overloaded_a=sum(classify_utilization(value) == "exceeded" for value, _ in maxima_a.values()),
+        overloaded_b=sum(classify_utilization(value) == "exceeded" for value, _ in maxima_b.values()),
         per_pipe=ordered,
+        volumes_a=scenario_volumes(history_a),
+        volumes_b=scenario_volumes(history_b),
     )
