@@ -198,6 +198,7 @@ class MainWindow:
         self.summary.set_text("Seleccione un escenario después de cargar los datos.")
         self._close_compare()
         self.playback.clear()
+        self.graph_view.set_flow_frame(())
         self._history, self._frame = None, None
         self.graph.select_pipe(None)
         self.pipe_info.clear()
@@ -264,6 +265,9 @@ class MainWindow:
         """Se llama en cada instante mostrado (avance, salto o reinicio)."""
         self._frame = frame
         self.graph.set_colors({pid: utilization_color(pct) for pid, pct in frame.items()})
+        self.graph_view.set_flow_frame(tuple(
+            pipe_id for pipe_id, state in frame.pipes.items() if state.in_transit_m3 > 1e-9
+        ))
         last = self.playback.last_step
         self.controls.set_time(f"t = {step * self._step_min:g} min   (paso {step} de {last})")
         self.controls.set_position(step)
@@ -272,6 +276,7 @@ class MainWindow:
 
     def _on_state(self, state: PlaybackState) -> None:
         self.controls.apply_state(self.app.loaded, state)
+        self.graph_view.set_flow_running(state is PlaybackState.RUNNING)
         self._refresh_actions()
         messages = {
             PlaybackState.RUNNING: "Simulación en curso…",

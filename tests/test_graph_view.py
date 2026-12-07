@@ -390,6 +390,23 @@ def test_selection_halo_is_above_the_grid_and_below_the_pipes():
     assert graph.selected is None and canvas.with_tag("selection") == []
 
 
+def test_flow_pulses_follow_the_bends_without_changing_pipe_colors():
+    canvas, graph, *_ = small_network()
+    graph.set_colors({"P3": "#7A0B0B"})
+    graph.set_flow_pipes(("P3", "unknown"))
+    before = [centre(dot) for dot in canvas.with_tag("flow")]
+    assert before
+    graph.advance_flow(0.2)
+    after = [centre(dot) for dot in canvas.with_tag("flow")]
+    assert all(end[0] > start[0] for start, end in zip(before, after))
+    assert all(graph.pipe_at(*point) == "P3" for point in after)
+    assert canvas.with_tag("pipe:2")[0]["options"]["fill"] == "#7A0B0B"
+    graph.zoom_in()
+    assert canvas.with_tag("flow")
+    graph.set_flow_pipes(())
+    assert not canvas.with_tag("flow")
+
+
 def test_dragging_pans_the_drawing_and_does_not_select():
     canvas, graph, events, selected = small_network()
     for _ in range(4):

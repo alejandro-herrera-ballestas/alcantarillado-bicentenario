@@ -14,6 +14,16 @@ sys.path.insert(0, str(ROOT / "src"))      # para poder hacer "import bicentenar
 
 
 def main() -> None:
+    if "--tk" not in sys.argv[1:]:
+        try:
+            from bicentenario.qt_view.window import run
+        except ModuleNotFoundError as exc:
+            if exc.name not in {"PySide6", "pyqtgraph"}:
+                raise
+            raise SystemExit("Instala las dependencias con python -m pip install -r requirements.txt "
+                             "o ejecuta python main.py --tk.") from exc
+        raise SystemExit(run(ROOT / "data" / "DataSetBicentenario.xlsx"))
+
     import tkinter as tk
 
     from bicentenario.view.main_window import MainWindow

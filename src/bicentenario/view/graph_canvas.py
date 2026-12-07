@@ -61,6 +61,8 @@ class GraphCanvas:
         self._sinks: set[str] = set()
         self._colors: dict[str, str] = {}
         self._selected: str | None = None
+        self._flow_pipes: tuple[str, ...] = ()
+        self._flow_phase = 0.0
         self._upstream: set[str] = set()
         self._downstream: set[str] = set()
         self._inner_w = 0.0
@@ -93,6 +95,8 @@ class GraphCanvas:
         self._sources, self._sinks = set(sources), set(sinks)
         self._colors = {}
         self._selected = None
+        self._flow_pipes = ()
+        self._flow_phase = 0.0
         self._upstream.clear()
         self._downstream.clear()
         self._measure_world()
@@ -137,6 +141,14 @@ class GraphCanvas:
         self._upstream = upstream.intersection(self._index_by_id)
         self._downstream = downstream.intersection(self._index_by_id)
         self._draw_selection()
+
+    def set_flow_pipes(self, pipe_ids: tuple[str, ...]) -> None:
+        self._flow_pipes = tuple(pipe_id for pipe_id in pipe_ids if pipe_id in self._index_by_id)
+        self._draw_flow()
+
+    def advance_flow(self, amount: float) -> None:
+        self._flow_phase = (self._flow_phase + amount) % 1.0
+        self._draw_flow()
 
     def reveal_pipe(self, pipe_id: str) -> None:
         if pipe_id not in self._index_by_id:
@@ -281,6 +293,34 @@ class GraphCanvas:
                 text_color = TEXT_COLOR
             canvas.create_text(x, y, text=node, font=font, fill=text_color, tags=("node",))
         self._draw_selection()
+        self._draw_flow()
+
+    def _draw_flow(self) -> None:
+        self.canvas.delete("flow")
+        radius = max(2.25, 2.8 * self._symbol_scale())
+        for pipe_id in self._flow_pipes:
+            points = self._pipe_points(pipe_id)
+            if points is None:
+                continue
+            segments = [(a, b, math.dist(a, b)) for a, b in zip(points, points[1:])]
+            length = math.fsum(distance for _, _, distance in segments)
+            if length <= 4 * radius:
+                continue
+            pulse_count = 2 if length >= 44 else 1
+            for pulse in range(pulse_count):
+                phase = (self._flow_phase + pulse / pulse_count) % 1.0
+                distance_left = radius + phase * (length - 2 * radius)
+                for start, end, distance in segments:
+                    if distance > 0 and distance_left <= distance:
+                        fraction = distance_left / distance
+                        x = start[0] + (end[0] - start[0]) * fraction
+                        y = start[1] + (end[1] - start[1]) * fraction
+                        self.canvas.create_oval(
+                            x - radius, y - radius, x + radius, y + radius,
+                            fill=palette.WHITE, outline=palette.HEADER, width=1, tags=("flow",),
+                        )
+                        break
+                    distance_left -= distance
 
     def _draw_sheet(self) -> None:
         """El «papel» del plano y su cuadrícula (cada 5 cuadros, una línea más marcada)."""

@@ -311,6 +311,52 @@ def test_search_enables_peak_even_when_the_pipe_is_filtered_out():
         root.destroy()
 
 
+def test_flow_animation_tracks_reproduction_and_empty_pipes():
+    tk = pytest.importorskip("tkinter")
+    from bicentenario.view.main_window import MainWindow
+
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        pytest.skip(f"Tk no tiene pantalla disponible: {exc}")
+    root.withdraw()
+    try:
+        window = MainWindow(root)
+        window._load(DATA)
+        view = window.graph_view
+        view.flow_toggle.invoke()
+        window.controls.scenario_box.current(0)
+        window._start()
+        window.playback.pause()
+        window.playback.seek(1)
+        assert not view.canvas.find_withtag("flow")
+        window.playback.reset()
+
+        window.controls.scenario_box.current(1)
+        window._start()
+        window.playback.pause()
+        window.playback.seek(2)
+        frame = window._history.get_at(2)
+        assert view._wet_pipes == tuple(
+            pipe.pipe_id
+            for pipe in frame.pipes.values()
+            if pipe.in_transit_m3 > 1e-9
+        )
+        assert view.canvas.find_withtag("flow")
+        assert view._flow_job is None
+        window.playback.resume()
+        assert view._flow_job is not None
+        root.after(90, root.quit)
+        root.mainloop()
+        assert view.graph._flow_phase > 0
+        window.playback.pause()
+        assert view._flow_job is None
+        view.flow_toggle.invoke()
+        assert not view.canvas.find_withtag("flow")
+    finally:
+        root.destroy()
+
+
 def test_pipe_connections_follow_edge_direction():
     from bicentenario.model.domain.pipe import Pipe
     from bicentenario.model.graph.directed_graph import DirectedGraph
