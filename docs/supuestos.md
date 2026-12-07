@@ -56,14 +56,13 @@ t_i    = max(1, ⌈ L_i / V_paso ⌉ )                # pasos; mínimo 1 (S9b)
 | ID | Supuesto |
 |----|----------|
 | **S10** | El caudal de escorrentía de cada cuenca se calcula con el **método racional**: `Q = 0.00278 · C · I · A` (m³/s), con `C` adimensional, `I` en mm/h y `A` en hectáreas. Se evalúa **una vez por paso** usando la intensidad `I` del escenario activo (S5). |
-| **S10b** | **Reparto del aporte de la cuenca:** la cuenca del DataSet **no tiene nodo asignado** (`BasinRecord.node = None`). Supuesto: el caudal total se **reparte entre los nodos fuente** `{1,6,9,17,18,19,20,27}` **proporcionalmente a la suma de `Qmax` de las tuberías que salen de cada fuente** (si alguna fuente no tiene salida o todas las capacidades son 0, reparto **uniforme** entre las fuentes). Es determinista (S6) y conserva masa. *Regla a confirmar con el docente.* |
+| **S10b** | **Reparto del área aportante:** la cuenca del dataset no tiene nodo asignado. Por recomendación del docente, su área se divide por igual entre las fuentes {1, 6, 9, 17, 18, 19, 20, 27}: 388 ha / 8 = **48,5 ha por fuente**. Cada fuente recibe el caudal correspondiente a esa área, con el mismo coeficiente de escorrentía e intensidad. A 10 mm/h recibe 1,011225 m³/s y el total es 8,0898 m³/s. |
 | **S10c** | Si en un futuro la cuenca tuviera `node` asignado, **todo** su caudal se inyecta en ese nodo (rama prevista por `BasinRecord`). |
 
 > Ejemplo: con `C = 0.75`, `A = 388 ha`: `Q = 0.002085 · I · 388` ⇒
 > `I = 10 mm/h → 8.09 m³/s`; `I = 30 → 24.27`; `I = 60 → 48.54`; `I = 100 → 80.90 m³/s`.
-> El total de capacidades de la red es ≈ 4.85 m³/s, por lo que **desde `I = 10`
-> la red opera en sobrecarga generalizada**: es el comportamiento esperado y
-> justifica la regla de retención de excesos (S12).
+> P3 y P30, que llegan al sumidero, suman aproximadamente 0.429 m³/s de
+> capacidad. La simulación determina en qué tuberías se supera su capacidad.
 
 ---
 
@@ -95,7 +94,7 @@ t_i    = max(1, ⌈ L_i / V_paso ⌉ )                # pasos; mínimo 1 (S9b)
 - No se resuelven las ecuaciones de Saint-Venant ni se modela presión,
   hidrogramas de entrada ni coeficientes de amortiguamiento.
 - Los tiempos de tránsito, la velocidad de referencia y las reglas de reparto
-  (S9, S10b, S11) son **supuestos del modelo**, sujetos a revisión del docente.
+  (S9, S11) son **supuestos del modelo**, sujetos a revisión del docente.
 
 ---
 
@@ -103,4 +102,3 @@ t_i    = max(1, ⌈ L_i / V_paso ⌉ )                # pasos; mínimo 1 (S9b)
 
 1. **Velocidad de referencia `V`** (S9): ¿1.0 m/s es aceptable o hay un valor oficial?
 2. **Regla de reparto en pozos** (S11): ¿proporcional a `Qmax` o uniforme?
-3. **Reparto de la cuenca sin nodo** (S10b): ¿proporcional a capacidad de salida de cada fuente o uniforme entre fuentes?

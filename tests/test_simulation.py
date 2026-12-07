@@ -172,8 +172,8 @@ class TestRationalMethod(unittest.TestCase):
 
         self.assertAlmostEqual(inflows["2"], expected, delta=DELTA)
 
-    def test_basin_without_node_splits_by_source_capacity(self):
-        """S10b: sin nodo, el reparto es proporcional al Qmax de salida."""
+    def test_basin_without_node_splits_equally_despite_different_capacities(self):
+        """S10b: dos fuentes reciben la misma área aunque sus tuberías tengan distinta capacidad."""
         dataset = _dataset(
             pipes=[_pipe("P1", "1", "3", qmax=1.0), _pipe("P2", "2", "3", qmax=3.0)],
             basins=[BasinRecord(0.5, 100.0)],
@@ -182,8 +182,8 @@ class TestRationalMethod(unittest.TestCase):
         )
         inflows = compute_inflows(dataset.scenarios[0], dataset.basins, dataset.pipes, dataset.sources)
 
-        self.assertAlmostEqual(inflows["1"], FLOW_10MM * 0.25, delta=DELTA)
-        self.assertAlmostEqual(inflows["2"], FLOW_10MM * 0.75, delta=DELTA)
+        self.assertAlmostEqual(inflows["1"], FLOW_10MM / 2, delta=DELTA)
+        self.assertAlmostEqual(inflows["2"], FLOW_10MM / 2, delta=DELTA)
         self.assertAlmostEqual(math.fsum(inflows.values()), FLOW_10MM, delta=DELTA)
 
     def test_basin_without_node_uniform_when_no_capacity(self):

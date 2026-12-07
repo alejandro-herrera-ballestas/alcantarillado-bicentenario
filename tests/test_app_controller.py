@@ -15,6 +15,7 @@ sys.path.insert(0, str(ROOT / "src"))
 from bicentenario.controller import app_controller as controller_module  # noqa: E402
 from bicentenario.controller.app_controller import AppController, _balance_steps  # noqa: E402
 from bicentenario.errors import DataLoadError, InputValidationError, InvalidStateError  # noqa: E402
+from bicentenario.io.loader import export_csv  # noqa: E402
 from bicentenario.io.validators import validate_simulation_params  # noqa: E402
 
 DATA = ROOT / "data" / "DataSetBicentenario.xlsx"
@@ -57,6 +58,26 @@ def test_load_builds_the_graph_of_part_a(app):
     assert len(graph) == 46 and graph.edge_count() == 59
     assert set(graph.sources()) == set(app.dataset.sources) and len(graph.sources()) == 8
     assert graph.sinks() == ["31"]
+
+
+def test_rainfall_is_equal_at_all_sources_with_excel_and_csv(app, tmp_path):
+    excel_first_step = app.run_simulation("2", params(duration="1")).get_at(1)
+    source_ids = app.graph.sources()
+    assert len(source_ids) == 8
+    excel_inflows = [excel_first_step.nodes[node].inflow for node in source_ids]
+    assert excel_inflows == pytest.approx([1.011225] * 8)
+    assert sum(excel_inflows) == pytest.approx(8.0898)
+
+    export_csv(DATA, tmp_path)
+    csv_app = AppController()
+    csv_app.load(tmp_path)
+    assert csv_app.dataset.sources == app.dataset.sources
+    assert csv_app.dataset.sinks == app.dataset.sinks
+    assert csv_app.dataset.pipes == app.dataset.pipes
+    assert csv_app.dataset.basins == app.dataset.basins
+    assert csv_app.dataset.scenarios == app.dataset.scenarios
+    csv_first_step = csv_app.run_simulation("2", params(duration="1")).get_at(1)
+    assert csv_first_step == excel_first_step
 
 
 def test_scenario_choices_text(app):
