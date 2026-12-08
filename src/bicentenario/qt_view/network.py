@@ -3,33 +3,48 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from math import hypot
 from time import monotonic
 
-from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPainterPathStroker, QPen, QPolygonF
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import (
-    QCheckBox, QFrame, QGraphicsPathItem, QGraphicsScene, QGraphicsView,
-    QGridLayout, QHBoxLayout, QLabel, QVBoxLayout, QWidget,
+    QCheckBox, QFrame, QGraphicsEllipseItem, QGraphicsPathItem, QGraphicsPolygonItem,
+    QGraphicsScene, QGraphicsView,
+    QGridLayout, QHBoxLayout, QLabel, QToolTip, QVBoxLayout, QWidget,
 )
 
-from bicentenario.qt_view.chrome import Surface, action, heading
+from bicentenario.qt_view.chrome import Surface, action, heading, label_style
 from bicentenario.view.color_scale import NO_DATA_COLOR, utilization_color
 from bicentenario.view import palette
 
 
-class EdgeItem(QGraphicsPathItem):
-    def shape(self):
-        hit = QPainterPathStroker()
-        hit.setWidth(14)
-        return hit.createStroke(self.path())
-
-
 @dataclass
 class PipeDrawing:
-    line: EdgeItem
-    arrow: object
-    halo: object
-    pulse: object
+    line: QGraphicsPathItem
+    arrow: QGraphicsPolygonItem
+    halo: QGraphicsPathItem
+    pulse: QGraphicsEllipseItem
+    points: tuple[QPointF, ...]
+    source: str
+    target: str
+    capacity: float
+    length: float
+    center: QPointF
+
+    def pulse_position(self, phase: float) -> QPointF:
+        path = self.line.path()
+        return path.pointAtPercent(path.percentAtLength((0.06 + 0.88 * phase) * self.length))
+
+
+def _segment_distance(point: QPointF, start: QPointF, end: QPointF) -> float:
+    edge = end - start
+    relative = point - start
+    length_squared = QPointF.dotProduct(edge, edge)
+    if length_squared:
+        position = min(1.0, max(0.0, QPointF.dotProduct(relative, edge) / length_squared))
+        relative -= edge * position
+    return hypot(relative.x(), relative.y())
 
 
 def _toward(start: QPointF, end: QPointF, distance: float) -> QPointF:
@@ -42,6 +57,8 @@ class NetworkCanvas(QGraphicsView):
     pipe_selected = Signal(object)
     viewport_changed = Signal()
     DOMAIN = QRectF(0, 0, 1120, 490)
+    PIPE_CLICK_RADIUS = 7
+    MAX_ZOOM = 5.0
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -49,17 +66,19 @@ class NetworkCanvas(QGraphicsView):
         self.setSceneRect(self.DOMAIN)
         self.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.TextAntialiasing)
         self.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
-        self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
+        self.setTransformationAnchor(QGraphicsView.ViewportAnchor.NoAnchor)
         self.setFrameShape(QFrame.Shape.NoFrame)
         self._pipes: dict[str, PipeDrawing] = {}
         self._colors: dict[str, str] = {}
         self._selected = None
-        self._label = None
         self._auto_fit = True
         self.fit_scale = 1.0
         self._start = QPoint()
+        self._dragged = False
+        self._frame = None
         self._wet: tuple[str, ...] = ()
         self._flow_on = False
+        self._flow_playing = False
         self._phase = 0.0
         self._last_tick = 0.0
         self.timer = QTimer(self, interval=32)
@@ -74,7 +93,7 @@ class NetworkCanvas(QGraphicsView):
         self.scene().clear()
         self._pipes.clear()
         self._colors.clear()
-        self._selected = self._label = None
+        self._selected = self._frame = None
         self._wet = ()
         self._phase = 0.0
         paths = paths or {}
@@ -86,23 +105,24 @@ class NetworkCanvas(QGraphicsView):
             line_path = QPainterPath(points[0])
             for point in points[1:]:
                 line_path.lineTo(point)
-            item = EdgeItem(line_path)
-            item.setData(0, pipe.id)
-            self.scene().addItem(item)
+            item = self.scene().addPath(line_path)
             end = points[-1]
             base = _toward(end, points[-2], 9)
             delta = end - base
             side = QPointF(-delta.y(), delta.x()) * 0.52
             arrow = self.scene().addPolygon(QPolygonF([end, base + side, base - side]))
             arrow.setPen(Qt.PenStyle.NoPen)
-            arrow.setData(0, pipe.id)
             halo = self.scene().addPath(line_path)
             halo.setZValue(-1)
             halo.hide()
             pulse = self.scene().addEllipse(-3.8, -3.8, 7.6, 7.6, QPen(QColor(palette.HEADER)), QColor("white"))
             pulse.setZValue(3)
             pulse.hide()
-            self._pipes[pipe.id] = PipeDrawing(item, arrow, halo, pulse)
+            length = line_path.length()
+            center = line_path.pointAtPercent(line_path.percentAtLength(length / 2)) if length else points[0]
+            self._pipes[pipe.id] = PipeDrawing(
+                item, arrow, halo, pulse, tuple(points), a, b, pipe.qmax, length, center,
+            )
             self._paint_pipe(pipe.id, NO_DATA_COLOR)
         for node, position in layout.items():
             xy = self._position(position)
@@ -132,62 +152,100 @@ class NetworkCanvas(QGraphicsView):
         self._colors[pipe_id] = color
 
     def show_frame(self, frame):
+        self._frame = frame
         for pipe_id, state in frame.pipes.items():
             color = utilization_color(state.utilization_pct)
             if self._colors.get(pipe_id) != color:
                 self._paint_pipe(pipe_id, color)
         self._wet = tuple(pipe_id for pipe_id, state in frame.pipes.items() if state.in_transit_m3 > 1e-9)
+        self._sync_flow_timer()
         self._place_pulses()
 
     def select_pipe(self, pipe_id, upstream=(), downstream=(), *, reveal=False):
         self._selected = pipe_id
         for identifier, drawing in self._pipes.items():
-            color = (palette.HEADER if identifier == pipe_id else palette.UPSTREAM if identifier in upstream
-                     else palette.DOWNSTREAM if identifier in downstream else None)
-            drawing.halo.setVisible(color is not None)
-            if color is not None:
-                style = Qt.PenStyle.SolidLine if identifier == pipe_id else Qt.PenStyle.DashLine
-                drawing.halo.setPen(QPen(QColor(color), 7, style, Qt.PenCapStyle.RoundCap))
-        if self._label is not None:
-            self.scene().removeItem(self._label)
-            self._label = None
-        if pipe_id in self._pipes:
-            point = self._pipes[pipe_id].line.path().pointAtPercent(0.5)
-            self._label = self.scene().addSimpleText(pipe_id)
-            font = self._label.font()
-            font.setBold(True)
-            self._label.setFont(font)
-            self._label.setBrush(QColor(palette.HEADER))
-            self._label.setPos(point + QPointF(4, -22))
-            self._label.setZValue(6)
-            if reveal and not self.viewport().rect().contains(self.mapFromScene(point)):
+            if identifier == pipe_id:
+                color, style, width = palette.HEADER, Qt.PenStyle.SolidLine, 8
+            elif identifier in upstream:
+                color, style, width = palette.UPSTREAM, Qt.PenStyle.DashLine, 7
+            elif identifier in downstream:
+                color, style, width = palette.DOWNSTREAM, Qt.PenStyle.DotLine, 7
+            else:
+                drawing.halo.hide()
+                continue
+            drawing.halo.setPen(QPen(QColor(color), width, style, Qt.PenCapStyle.RoundCap))
+            drawing.halo.setZValue(-0.5 if identifier == pipe_id else -1)
+            drawing.halo.show()
+        if reveal and pipe_id in self._pipes:
+            point = self._pipes[pipe_id].center
+            interior = self.viewport().rect().adjusted(16, 16, -16, -16)
+            if not interior.contains(self.mapFromScene(point)):
                 self.centerOn(point)
                 self.viewport_changed.emit()
+        self.viewport().update()
+
+    def drawForeground(self, painter, _rect):
+        drawing = self._pipes.get(self._selected)
+        if drawing is None:
+            return
+        # El identificador pertenece a la vista principal y mantiene su tamaño al acercar.
+        painter.save()
+        painter.translate(drawing.center)
+        scale = 1 / self.transform().m11()
+        painter.scale(scale, scale)
+        font = self.font()
+        font.setBold(True)
+        metrics = QFontMetricsF(font)
+        background = QRectF(5, -metrics.height() - 11, metrics.horizontalAdvance(self._selected) + 12,
+                            metrics.height() + 5)
+        painter.setFont(font)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(palette.HEADER))
+        painter.drawRoundedRect(background, 4, 4)
+        painter.setPen(QColor(palette.WHITE))
+        painter.drawText(background, Qt.AlignmentFlag.AlignCenter, self._selected)
+        painter.restore()
+
+    def center_selection(self):
+        drawing = self._pipes.get(self._selected)
+        if drawing is None:
+            return
+        if self.transform().m11() < self.fit_scale * 1.65:
+            self.change_zoom(self.fit_scale * 1.65 / self.transform().m11())
+        self.centerOn(drawing.center)
+        self.viewport_changed.emit()
 
     def set_flow(self, enabled: bool, playing: bool):
         self._flow_on = enabled
-        if enabled and playing and not self.timer.isActive():
-            self._last_tick = monotonic()
-            self.timer.start()
-        elif not (enabled and playing):
-            self.timer.stop()
+        self._flow_playing = playing
+        self._sync_flow_timer()
         self._place_pulses()
+
+    def _sync_flow_timer(self):
+        if self._flow_on and self._flow_playing and self._wet:
+            if not self.timer.isActive():
+                self._last_tick = monotonic()
+                self.timer.start()
+        else:
+            self.timer.stop()
 
     def _animate(self):
         now = monotonic()
-        self._phase = (self._phase + (now - self._last_tick) / 0.9) % 1.0
+        self._phase = (self._phase + (now - self._last_tick) / 1.15) % 1.0
         self._last_tick = now
-        self._place_pulses()
+        self._move_pulses()
 
     def _place_pulses(self):
         active = set(self._wet) if self._flow_on else set()
         for pipe_id, drawing in self._pipes.items():
-            visible = pipe_id in active
-            drawing.pulse.setVisible(visible)
-            if visible:
-                path = drawing.line.path()
-                distance = (0.04 + 0.92 * self._phase) * path.length()
-                drawing.pulse.setPos(path.pointAtPercent(path.percentAtLength(distance)))
+            drawing.pulse.setVisible(pipe_id in active)
+        if active:
+            self._move_pulses()
+
+    def _move_pulses(self):
+        for index, pipe_id in enumerate(self._wet):
+            drawing = self._pipes[pipe_id]
+            drawing.pulse.setPos(drawing.pulse_position((self._phase + index * 0.17) % 1.0))
 
     def fit_network(self):
         self._auto_fit = True
@@ -195,17 +253,27 @@ class NetworkCanvas(QGraphicsView):
         self.fit_scale = self.transform().m11()
         self.viewport_changed.emit()
 
-    def change_zoom(self, factor):
-        scale = self.transform().m11()
-        if 0.06 <= scale * factor <= 7:
-            self._auto_fit = False
-            self.scale(factor, factor)
-            self.viewport_changed.emit()
+    def change_zoom(self, factor, anchor: QPoint | None = None):
+        current = self.transform().m11()
+        target = min(self.fit_scale * self.MAX_ZOOM, max(self.fit_scale, current * factor))
+        if abs(target - current) < 1e-8:
+            return
+        if target == self.fit_scale:
+            self.fit_network()
+            return
+        center = self.viewport().rect().center()
+        anchor = center if anchor is None else anchor
+        screen_position = self.mapToScene(anchor)
+        self._auto_fit = False
+        self.scale(target / current, target / current)
+        displacement = screen_position - self.mapToScene(anchor)
+        self.centerOn(self.mapToScene(center) + displacement)
+        self.viewport_changed.emit()
 
     def wheelEvent(self, event):
         delta = event.angleDelta().y()
         if delta:
-            self.change_zoom(1.18 ** (delta / 120))
+            self.change_zoom(1.18 ** (delta / 120), event.position().toPoint())
         event.accept()
 
     def resizeEvent(self, event):
@@ -219,14 +287,49 @@ class NetworkCanvas(QGraphicsView):
 
     def mousePressEvent(self, event):
         self._start = event.position().toPoint()
+        self._dragged = False
         super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if event.buttons() & Qt.MouseButton.LeftButton:
+            self._dragged |= (event.position().toPoint() - self._start).manhattanLength() > 5
+        super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event):
         point = event.position().toPoint()
         super().mouseReleaseEvent(event)
-        if event.button() == Qt.MouseButton.LeftButton and (point - self._start).manhattanLength() <= 5:
-            match = next((item.data(0) for item in self.items(point) if item.data(0) is not None), None)
-            self.pipe_selected.emit(match)
+        if event.button() == Qt.MouseButton.LeftButton and not self._dragged:
+            if (point - self._start).manhattanLength() <= 5:
+                self.pipe_selected.emit(self._pipe_at(point))
+
+    def _pipe_at(self, position: QPoint) -> str | None:
+        point = self.mapToScene(position)
+        tolerance = self.PIPE_CLICK_RADIUS / self.transform().m11()
+        nearest_id, nearest_distance = None, tolerance
+        for pipe_id, drawing in self._pipes.items():
+            bounds = drawing.line.path().boundingRect().adjusted(-tolerance, -tolerance, tolerance, tolerance)
+            if bounds.contains(point):
+                distance = min(_segment_distance(point, start, end)
+                               for start, end in zip(drawing.points, drawing.points[1:]))
+                if distance < nearest_distance:
+                    nearest_id, nearest_distance = pipe_id, distance
+        return nearest_id
+
+    def viewportEvent(self, event):
+        if event.type() == QEvent.Type.ToolTip:
+            pipe_id = self._pipe_at(event.pos())
+            if pipe_id is None:
+                QToolTip.hideText()
+            else:
+                drawing = self._pipes[pipe_id]
+                message = f"{pipe_id} · {drawing.source} → {drawing.target}\nCapacidad: {drawing.capacity:.6f} m³/s"
+                if self._frame is not None:
+                    state = self._frame.pipes[pipe_id]
+                    message += (f"\nUtilización: {state.utilization_pct:.2f} %"
+                                f"\nTransportado: {state.transported_m3_s:.6f} m³/s")
+                QToolTip.showText(event.globalPos(), message, self.viewport())
+            return True
+        return super().viewportEvent(event)
 
     def drawBackground(self, painter, rect):
         painter.fillRect(rect, QColor(palette.SHEET))
@@ -243,7 +346,9 @@ class MiniMap(QGraphicsView):
         super().__init__(main.scene())
         self.main = main
         self.setSceneRect(main.DOMAIN)
-        self.setFixedSize(156, 88)
+        self.setFixedSize(150, 86)
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
+        self.setToolTip("Haz clic o arrastra para desplazar el grafo")
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setBackgroundBrush(QColor(palette.SHEET))
@@ -256,13 +361,37 @@ class MiniMap(QGraphicsView):
 
     def drawForeground(self, painter, _rect):
         visible = self.main.mapToScene(self.main.viewport().rect()).boundingRect()
+        selection = self.sceneRect().intersected(visible)
+        if selection.isEmpty():
+            return
+        entire_map, mask = QPainterPath(), QPainterPath()
+        entire_map.addRect(self.sceneRect())
+        mask.addRect(selection)
+        painter.fillPath(entire_map.subtracted(mask), QColor(20, 43, 64, 32))
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.setPen(QPen(QColor(palette.SAPPHIRE), 0))
-        painter.drawRect(self.sceneRect().intersected(visible))
+        painter.drawRect(selection)
+
+    def _pan_main(self, event):
+        target = self.mapToScene(event.position().toPoint())
+        if self.sceneRect().contains(target):
+            self.main.centerOn(target)
+            self.viewport().update()
 
     def mousePressEvent(self, event):
-        self.main.centerOn(self.mapToScene(event.position().toPoint()))
-        self.viewport().update()
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
+            self._pan_main(event)
+            event.accept()
+
+    def mouseMoveEvent(self, event):
+        if event.buttons() & Qt.MouseButton.LeftButton:
+            self._pan_main(event)
+            event.accept()
+
+    def mouseReleaseEvent(self, event):
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
+        event.accept()
 
 
 class NetworkPanel(Surface):
@@ -279,6 +408,10 @@ class NetworkPanel(Surface):
             ("Ajustar", self.canvas.fit_network),
         ):
             tools.addWidget(action(label, callback))
+        self.center_button = action("Enfocar", self.canvas.center_selection)
+        self.center_button.setToolTip("Acerca y centra la tubería seleccionada")
+        self.center_button.setEnabled(False)
+        tools.addWidget(self.center_button)
         zoom = QLabel("100 %")
         zoom.setMinimumWidth(40)
         self.canvas.viewport_changed.connect(
@@ -300,3 +433,20 @@ class NetworkPanel(Surface):
         grid.addWidget(self.minimap, 0, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignBottom)
         self.minimap_toggle.toggled.connect(self.minimap.setVisible)
         layout.addWidget(views, 1)
+
+        legend = QHBoxLayout()
+        legend.setSpacing(13)
+        self.highlight_source = label_style(QLabel("Aguas arriba · línea discontinua"), color=palette.UPSTREAM)
+        self.highlight_target = label_style(QLabel("Aguas abajo · línea punteada"), color=palette.DOWNSTREAM)
+        legend.addWidget(self.highlight_source)
+        legend.addWidget(self.highlight_target)
+        legend.addStretch()
+        layout.addLayout(legend)
+        self.highlight_source.hide()
+        self.highlight_target.hide()
+
+    def select_pipe(self, pipe_id, upstream, downstream, *, reveal=False):
+        self.center_button.setEnabled(pipe_id is not None)
+        self.highlight_source.setVisible(bool(upstream))
+        self.highlight_target.setVisible(bool(downstream))
+        self.canvas.select_pipe(pipe_id, upstream, downstream, reveal=reveal)

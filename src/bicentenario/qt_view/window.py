@@ -478,7 +478,7 @@ class SewerWindow(QMainWindow):
         else:
             self.route_note.clear()
             self.downstream_note.clear()
-        self.network.canvas.select_pipe(self.selected, upstream, downstream, reveal=reveal)
+        self.network.select_pipe(self.selected, upstream, downstream, reveal=reveal)
 
     def _show_inspector(self):
         pipe = self.app.pipe(self.selected)

@@ -68,6 +68,48 @@ def test_peak_synchronizes_graph_chart_and_inspector(window):
     assert window.playback.step == 9
 
 
+def test_qt_graph_selection_zoom_and_minimap(window, qt_app):
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+
+    canvas = window.network.canvas
+    drawing = canvas._pipes["P25"]
+    point = canvas.mapFromScene(drawing.center) + QPoint(0, 4)
+    QTest.mouseClick(canvas.viewport(), Qt.MouseButton.LeftButton, pos=point)
+    assert window.selected == "P25"
+    assert window.network.center_button.isEnabled()
+
+    window.network.connections.setChecked(True)
+    above, below = window.app.pipe_connections("P25")
+    assert above and below
+    assert all(canvas._pipes[pipe_id].halo.pen().style() == Qt.PenStyle.DashLine for pipe_id in above)
+    assert all(canvas._pipes[pipe_id].halo.pen().style() == Qt.PenStyle.DotLine for pipe_id in below)
+
+    window.network.center_button.click()
+    qt_app.processEvents()
+    assert canvas.transform().m11() > canvas.fit_scale
+    assert canvas.viewport().rect().contains(canvas.mapFromScene(drawing.center))
+
+    canvas.change_zoom(2.3)
+    anchor = canvas.viewport().rect().center() + QPoint(20, 15)
+    before = canvas.mapToScene(anchor)
+    canvas.change_zoom(1.16, anchor)
+    assert (canvas.mapToScene(anchor) - before).manhattanLength() < 6
+
+    minimap = window.network.minimap
+    position = minimap.mapFromScene(canvas._pipes["P1"].center)
+    old_center = canvas.mapToScene(canvas.viewport().rect().center())
+    QTest.mouseClick(minimap.viewport(), Qt.MouseButton.LeftButton, pos=position)
+    assert canvas.mapToScene(canvas.viewport().rect().center()) != old_center
+    assert window.selected == "P25"
+
+    canvas.fit_network()
+    center = canvas.mapToScene(canvas.viewport().rect().center())
+    canvas.change_zoom(0.2)
+    assert canvas.transform().m11() == canvas.fit_scale
+    assert canvas.mapToScene(canvas.viewport().rect().center()) == center
+
+
 def test_qt_pages_keep_the_same_simulation_and_export(window, tmp_path, monkeypatch):
     from PySide6.QtWidgets import QFileDialog
 
