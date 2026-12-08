@@ -72,7 +72,7 @@ class NetworkCanvas(QGraphicsView):
         self._pipes: dict[str, PipeDrawing] = {}
         self._colors: dict[str, str] = {}
         self._peaks: dict[str, tuple[CriticalPipe, float]] = {}
-        self.showing_peaks = False
+        self.color_mode = "transported"
         self._selected = None
         self._auto_fit = True
         self.fit_scale = 1.0
@@ -105,7 +105,7 @@ class NetworkCanvas(QGraphicsView):
         self._pipes.clear()
         self._colors.clear()
         self._peaks.clear()
-        self.showing_peaks = False
+        self.color_mode = "transported"
         self._selected = self._frame = None
         self._wet = ()
         self._phase = 0.0
@@ -173,7 +173,7 @@ class NetworkCanvas(QGraphicsView):
     def show_frame(self, frame):
         self._frame = frame
         if not self.showing_peaks:
-            self._update_pipe_colors(peaks=False)
+            self._update_pipe_colors(self.color_mode)
         self._wet = tuple(pipe_id for pipe_id, state in frame.pipes.items() if state.in_transit_m3 > 1e-9)
         self._sync_flow_timer()
         self._place_pulses()
@@ -181,19 +181,25 @@ class NetworkCanvas(QGraphicsView):
     def set_peaks(self, peaks, history):
         self._peaks = {peak.pipe_id: (peak, history.get_at(peak.peak_step).time_min) for peak in peaks}
 
-    def set_peak_view(self, enabled):
-        self.showing_peaks = enabled and bool(self._peaks)
-        self._update_pipe_colors(peaks=self.showing_peaks)
+    @property
+    def showing_peaks(self):
+        return self.color_mode == "peaks"
+
+    def set_color_mode(self, mode):
+        self.color_mode = mode if self._peaks else "transported"
+        self._update_pipe_colors(self.color_mode)
         self._sync_flow_timer()
         self._place_pulses()
 
-    def _update_pipe_colors(self, *, peaks):
-        for pipe_id in self._pipes:
-            if peaks:
+    def _update_pipe_colors(self, mode):
+        for pipe_id, drawing in self._pipes.items():
+            if mode == "peaks":
                 peak, _ = self._peaks[pipe_id]
                 color = utilization_color(peak.max_utilization_pct) if peak.overloaded else palette.PEAK_CONTEXT_PIPE
             elif self._frame is not None:
-                color = utilization_color(self._frame.pipes[pipe_id].utilization_pct)
+                state = self._frame.pipes[pipe_id]
+                percent = state.demand_pct if mode == "demand" else state.transported_utilization_pct(drawing.capacity)
+                color = utilization_color(percent)
             else:
                 color = palette.IDLE_PIPE
             if self._colors.get(pipe_id) != color:
@@ -251,12 +257,12 @@ class NetworkCanvas(QGraphicsView):
         for item in overlays:
             item.hide()
         try:
-            if self.showing_peaks:
-                self._update_pipe_colors(peaks=False)
+            if self.color_mode != "transported":
+                self._update_pipe_colors("transported")
             self.scene().render(painter, target, self.DOMAIN)
         finally:
-            if self.showing_peaks:
-                self._update_pipe_colors(peaks=True)
+            if self.color_mode != "transported":
+                self._update_pipe_colors(self.color_mode)
             for item in overlays:
                 item.show()
 
@@ -419,10 +425,12 @@ class NetworkCanvas(QGraphicsView):
                 message = f"{pipe_id} · {drawing.source} → {drawing.target}\nCapacidad: {drawing.capacity:.6f} m³/s"
                 if self.showing_peaks:
                     peak, minute = self._peaks[pipe_id]
-                    message += f"\nPico: {peak.max_utilization_pct:.2f} % en el minuto {minute:g}"
+                    message += f"\nPico de demanda: {peak.max_utilization_pct:.2f} % en el minuto {minute:g}"
                 elif self._frame is not None:
                     state = self._frame.pipes[pipe_id]
-                    message += (f"\nUtilización: {state.utilization_pct:.2f} %"
+                    use = state.transported_utilization_pct(drawing.capacity)
+                    message += (f"\nUtilización transportada: {use:.2f} %"
+                                f"\nDemanda: {state.demand_pct:.2f} %"
                                 f"\nTransportado: {state.transported_m3_s:.6f} m³/s")
                 QToolTip.showText(event.globalPos(), message, self.viewport())
             return True
@@ -537,8 +545,9 @@ class NetworkPanel(Surface):
         map_controls = QHBoxLayout()
         self.view_mode = QComboBox()
         self.view_mode.setAccessibleName("Vista del grafo")
-        self.view_mode.addItem("Instante actual", False)
-        self.view_mode.addItem("Picos del escenario", True)
+        self.view_mode.addItem("Uso transportado actual", "transported")
+        self.view_mode.addItem("Demanda actual", "demand")
+        self.view_mode.addItem("Picos del escenario", "peaks")
         self.view_mode.setEnabled(False)
         self.view_mode.currentIndexChanged.connect(self._change_view_mode)
         self.view_note = label_style(QLabel(), color=palette.MUTED, size=9)
@@ -569,10 +578,10 @@ class NetworkPanel(Surface):
         self._change_view_mode()
 
     def _change_view_mode(self):
-        self.canvas.set_peak_view(self.view_mode.currentData())
+        self.canvas.set_color_mode(self.view_mode.currentData())
         self.flow.setEnabled(not self.canvas.showing_peaks)
         if self.canvas.showing_peaks:
-            label = f"Sobrecargas (>100 %): {self._overload_count} · Haz clic en una tubería para ir a su pico."
+            label = f"Demanda >100 %: {self._overload_count} tuberías · Haz clic para ir al pico."
         else:
             label = "Un corte en la línea indica un cruce sin conexión."
         self.view_note.setText(label)

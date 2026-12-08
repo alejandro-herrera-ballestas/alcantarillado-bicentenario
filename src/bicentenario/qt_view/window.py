@@ -163,7 +163,7 @@ class SewerWindow(QMainWindow):
         results.addWidget(self.series)
         ranking, rank_layout = _card()
         rank_head = QHBoxLayout()
-        rank_head.addWidget(heading("Picos de utilización"), 1)
+        rank_head.addWidget(heading("Picos de demanda"), 1)
         self.only_overloaded = QCheckBox("Solo sobrecargas")
         self.only_overloaded.toggled.connect(self._fill_ranking)
         rank_head.addWidget(self.only_overloaded)
@@ -207,7 +207,7 @@ class SewerWindow(QMainWindow):
             ("diameter", "Diámetro"), ("roughness", "Rugosidad n"), ("slope", "Pendiente S"),
             ("capacity", "Capacidad máxima"), ("time", "Instante"), ("requested", "Solicitado"),
             ("transported", "Transportado"), ("transit", "En tránsito"), ("stored", "Retenido"),
-            ("use", "Utilización"),
+            ("use", "Utilización transportada"), ("demand", "Demanda / capacidad"),
         ):
             value = QLabel("—")
             self.inspect_values[field] = value
@@ -322,7 +322,14 @@ class SewerWindow(QMainWindow):
         legend = QWidget()
         grid = QGridLayout(legend)
         grid.setContentsMargins(2, 4, 2, 0)
-        grid.addWidget(QLabel("Demanda vs. capacidad"), 0, 0, 1, 3)
+        scale = QLabel("Capacidad usada (%)")
+        self.network.view_mode.currentIndexChanged.connect(
+            lambda: scale.setText(
+                "Capacidad usada (%)" if self.network.view_mode.currentData() == "transported"
+                else "Demanda / capacidad (%)"
+            )
+        )
+        grid.addWidget(scale, 0, 0, 1, 3)
         levels = [(level.color, level.range_text, level.description) for level in LEVELS]
         levels.append((p.IDLE_PIPE, "—", "Sin simulación"))
         for index, (color, bounds, label) in enumerate(levels, start=1):
@@ -419,9 +426,9 @@ class SewerWindow(QMainWindow):
         self.clock.setText(f"{frame.time_min:g} min  ·  paso {step} de {self.playback.last_step}")
         self.network.canvas.show_frame(frame)
         self.series.set_frame(frame)
-        overloads = sum(state.utilization_pct > 100 + 1e-9 for state in frame.pipes.values())
+        overloads = sum(state.demand_pct > 100 + 1e-9 for state in frame.pipes.values())
         self.summary.setText(
-            f"{overloads} de {len(frame.pipes)} tuberías sobre el 100 %\n"
+            f"{overloads} de {len(frame.pipes)} tuberías con demanda >100 %\n"
             f"{frame.discharged_m3:.3f} m³ descargados en el intervalo"
         )
         self._show_inspector()
@@ -521,7 +528,9 @@ class SewerWindow(QMainWindow):
             values.update(
                 time=f"{self.frame.time_min:g} min", requested=f"{state.requested_m3_s:.6f} m³/s",
                 transported=f"{state.transported_m3_s:.6f} m³/s", transit=f"{state.in_transit_m3:.3f} m³",
-                stored=f"{state.excess:.3f} m³", use=f"{state.utilization_pct:.2f} %",
+                stored=f"{state.excess:.3f} m³",
+                use=f"{state.transported_utilization_pct(pipe.qmax):.2f} %",
+                demand=f"{state.demand_pct:.2f} %",
             )
         for field, widget in self.inspect_values.items():
             widget.setText(values.get(field, "—"))
@@ -594,7 +603,8 @@ class SewerWindow(QMainWindow):
                 self, "Confirmar reemplazo", f"Ya existe «{path.name}». ¿Quieres reemplazarlo?",
             ) != QMessageBox.StandardButton.Yes:
                 return
-        save_pdf(path, run=run, graph=self.app.graph, peaks=self._peaks, canvas=self.network.canvas, frame=self.frame)
+        save_pdf(path, run=run, graph=self.app.graph, peaks=self._peaks, canvas=self.network.canvas,
+                 frame=self.frame, selected_pipe=self.selected)
         message = f"PDF guardado en {path}"
         self.report_destination.setText(message)
         self.statusBar().showMessage(message)

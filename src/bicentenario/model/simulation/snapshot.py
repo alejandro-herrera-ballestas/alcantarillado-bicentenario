@@ -50,8 +50,8 @@ class PipeState:
 
     Attributes:
         pipe_id: Identificador de la tubería (``"P1"``, …).
-        flow: Demanda nueva asignada (m³/s), usada para calcular utilización.
-        utilization_pct: Porcentaje de capacidad solicitado.
+        flow: Demanda nueva asignada (m³/s).
+        utilization_pct: Porcentaje de demanda conservado para los consumidores anteriores.
         overloaded: Indica que la demanda nueva supera la capacidad.
         excess: Volumen retenido en el pozo de origen atribuido a esta salida (m³).
         transported_m3_s: Caudal que ingresa a la tubería en este paso.
@@ -71,8 +71,17 @@ class PipeState:
 
     @property
     def requested_m3_s(self) -> float:
-        """Demanda nueva que determina el color de la tubería."""
+        """Demanda nueva asignada a la tubería."""
         return self.flow
+
+    @property
+    def demand_pct(self) -> float:
+        """Demanda nueva relativa a la capacidad de la tubería."""
+        return self.utilization_pct
+
+    def transported_utilization_pct(self, qmax: float) -> float:
+        """Porcentaje de la capacidad usado por el caudal transportado."""
+        return utilization_pct(self.transported_m3_s, qmax)
 
     @classmethod
     def from_flow(
@@ -80,7 +89,7 @@ class PipeState:
         *, transported_m3_s: float = 0.0, in_transit_m3: float = 0.0,
         arrived_m3: float = 0.0,
     ) -> "PipeState":
-        """Calcula utilización y sobrecarga a partir de la demanda nueva."""
+        """Calcula el porcentaje de demanda y su sobrecarga."""
         return cls(
             pipe_id=str(pipe_id),
             flow=float(flow),

@@ -71,6 +71,7 @@ class FlowPlot(Surface):
         box.addWidget(self.plot, 1)
         readings = QHBoxLayout()
         self.readings = {}
+        self.percentages = {}
         for field, caption, color in (
             ("requested", "Solicitado", palette.ACCENT_INK),
             ("transported", "Transportado", palette.PLOT_TRANSPORT),
@@ -82,6 +83,12 @@ class FlowPlot(Surface):
             value = heading("—", 10)
             self.readings[field] = value
             measure.addWidget(value)
+            if field != "capacity":
+                percent = label_style(QLabel("—"), color=color, size=9)
+                percent.setToolTip(f"{caption} como porcentaje de la capacidad de la tubería")
+                self.percentages[field] = percent
+                measure.addWidget(percent)
+            measure.addStretch()
             readings.addLayout(measure, 1)
         box.addLayout(readings)
         self.clear()
@@ -126,6 +133,8 @@ class FlowPlot(Surface):
             self.transported_point.setData([], [])
             for label in self.readings.values():
                 label.setText("—")
+            for label in self.percentages.values():
+                label.setText("—")
             return
         time_min = frame.time_min
         state = frame.pipes[self._pipe.id]
@@ -140,6 +149,8 @@ class FlowPlot(Surface):
             ("capacity", self._pipe.qmax),
         ):
             self.readings[field].setText(f"{value:.6f} m³/s")
+        self.percentages["requested"].setText(f"{state.demand_pct:.2f} %")
+        self.percentages["transported"].setText(f"{state.transported_utilization_pct(self._pipe.qmax):.2f} %")
 
     def _show_demand(self, enabled):
         self.requested.setVisible(enabled)
@@ -191,7 +202,7 @@ class ComparisonPanel(Surface):
         self.plot.setXRange(0.4, 2.6)
         layout.addWidget(self.plot, 2)
         self.table = QTableWidget(0, 4)
-        self.table.setHorizontalHeaderLabels(["Tubería", "Máximo A (%)", "Máximo B (%)", "Cambio (pp)"])
+        self.table.setHorizontalHeaderLabels(["Tubería", "Demanda máx. A (%)", "Demanda máx. B (%)", "Cambio (pp)"])
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)

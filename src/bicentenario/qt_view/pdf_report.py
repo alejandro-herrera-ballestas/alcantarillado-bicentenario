@@ -30,7 +30,7 @@ def _network_image(canvas):
     return BytesIO(bytes(buffer.data())), image.height() / image.width()
 
 
-def save_pdf(path, *, run, graph, peaks, canvas, frame):
+def save_pdf(path, *, run, graph, peaks, canvas, frame, selected_pipe=None):
     try:
         from reportlab.lib import colors
         from reportlab.lib.pagesizes import letter
@@ -89,18 +89,19 @@ def save_pdf(path, *, run, graph, peaks, canvas, frame):
     ]))
 
     top = peaks[:10]
-    data = [["Tubería", "Máximo (%)", "Min. del pico", "Estado"]]
-    data.extend(
-        [Paragraph(escape(peak.pipe_id), body), f"{peak.max_utilization_pct:.2f}",
-         f"{run.history.get_at(peak.peak_step).time_min:g}", peak.label]
-        for peak in top
-    )
-    ranking = Table(data, colWidths=[width * fraction for fraction in (0.17, 0.17, 0.18, 0.48)], repeatRows=1)
+    data = [["Tubería", "Demanda (%)", "Uso transp. (%)", "Min. del pico", "Estado"]]
+    for peak in top:
+        snapshot = run.history.get_at(peak.peak_step)
+        pipe = graph.get_pipe(peak.pipe_id)
+        use = snapshot.pipes[peak.pipe_id].transported_utilization_pct(pipe.qmax)
+        data.append([Paragraph(escape(peak.pipe_id), body), f"{peak.max_utilization_pct:.2f}",
+                     f"{use:.2f}", f"{snapshot.time_min:g}", peak.label])
+    ranking = Table(data, colWidths=[width * fraction for fraction in (0.14, 0.17, 0.19, 0.18, 0.32)], repeatRows=1)
     ranking.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, 0), sand),
         ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
         ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, sheet]),
-        ("ALIGN", (1, 0), (2, -1), "RIGHT"),
+        ("ALIGN", (1, 0), (3, -1), "RIGHT"),
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
         ("FONTSIZE", (0, 0), (-1, -1), 9),
         ("TEXTCOLOR", (0, 0), (-1, -1), ink),
@@ -116,12 +117,22 @@ def save_pdf(path, *, run, graph, peaks, canvas, frame):
         Spacer(1, 10),
         stats,
         Spacer(1, 12),
-        Paragraph(f"Utilización de la red en el minuto {frame.time_min:g}", heading),
+        Paragraph(f"Utilización transportada en el minuto {frame.time_min:g}", heading),
         Spacer(1, 4),
         Image(map_image, width=width, height=width * aspect),
         legend,
+    ]
+    if selected_pipe in frame.pipes:
+        state = frame.pipes[selected_pipe]
+        pipe = graph.get_pipe(selected_pipe)
+        use = state.transported_utilization_pct(pipe.qmax)
+        story += [
+            Spacer(1, 4),
+            Paragraph(escape(f"{pipe.id} · Demanda {state.demand_pct:.2f} % · Uso transportado {use:.2f} %"), meta),
+        ]
+    story += [
         Spacer(1, 11),
-        Paragraph(f"{len(top)} mayores picos de utilización", heading),
+        Paragraph(f"{len(top)} mayores picos de demanda", heading),
         Spacer(1, 4),
         ranking,
         Spacer(1, 10),

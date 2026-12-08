@@ -50,6 +50,8 @@ def test_peak_synchronizes_graph_chart_and_inspector(window):
     assert window.inspect_values["pipe"].text() == "P25"
     state = window.frame.pipes["P25"]
     assert state.utilization_pct == pytest.approx(227.70, abs=0.005)
+    assert window.inspect_values["demand"].text() == window.series.percentages["requested"].text() == "227.70 %"
+    assert window.inspect_values["use"].text() == window.series.percentages["transported"].text() == "100.00 %"
     assert window.series.readings["requested"].text() == "0.199079 m³/s"
     assert window.series.readings["transported"].text() == "0.087431 m³/s"
     assert window.series.requested.getData()[1][51] == pytest.approx(state.requested_m3_s)
@@ -228,7 +230,7 @@ def test_peak_map_seeks_to_a_pipe_peak_and_keeps_the_report_at_the_current_minut
     window.duration.setText("120")
     window.start.click()
     network.flow.setChecked(True)
-    network.view_mode.setCurrentIndex(network.view_mode.findData(True))
+    network.view_mode.setCurrentIndex(network.view_mode.findData("peaks"))
     qt_app.processEvents()
     assert canvas.showing_peaks
     assert "15" in network.view_note.text()
@@ -242,6 +244,11 @@ def test_peak_map_seeks_to_a_pipe_peak_and_keeps_the_report_at_the_current_minut
     assert window.playback.step == window.slider.value() == window.series.cursor.value() == 51
     assert window.inspect_values["time"].text() == "51 min"
     assert canvas.showing_peaks
+    network.view_mode.setCurrentIndex(network.view_mode.findData("demand"))
+    assert canvas._colors["P25"] == utilization_color(227.70)
+    network.view_mode.setCurrentIndex(network.view_mode.findData("transported"))
+    assert canvas._colors["P25"] == utilization_color(100.0)
+    network.view_mode.setCurrentIndex(network.view_mode.findData("peaks"))
     window.slider.setValue(0)
     assert canvas._colors["P25"] != utilization_color(canvas._frame.pipes["P25"].utilization_pct)
 
@@ -257,9 +264,10 @@ def test_peak_map_seeks_to_a_pipe_peak_and_keeps_the_report_at_the_current_minut
 
     from_peak_view = report_map()
     assert canvas.showing_peaks and canvas._colors["P34"] == palette.PEAK_CONTEXT_PIPE
-    network.view_mode.setCurrentIndex(network.view_mode.findData(False))
+    network.view_mode.setCurrentIndex(network.view_mode.findData("transported"))
     assert network.flow.isEnabled()
-    assert canvas._colors["P25"] == utilization_color(canvas._frame.pipes["P25"].utilization_pct)
+    state = canvas._frame.pipes["P25"]
+    assert canvas._colors["P25"] == utilization_color(state.transported_utilization_pct(window.app.pipe("P25").qmax))
     assert report_map() == from_peak_view
     window.load_data(DATA)
     assert not canvas.showing_peaks and not network.view_mode.isEnabled()
@@ -319,6 +327,8 @@ def test_qt_pages_keep_the_same_simulation_and_export(window, tmp_path, monkeypa
         row = next(record for record in csv.DictReader(handle)
                    if record["pipe_id"] == "P25" and record["paso"] == "51")
     assert float(row["tiempo_min"]) == window.series.cursor.value() == 51
+    assert f'{float(row["demanda_pct"]):.2f} %' == window.series.percentages["requested"].text()
+    assert f'{float(row["utilizacion_transportada_pct"]):.2f} %' == window.series.percentages["transported"].text()
     for label, csv_field in (
         ("requested", "caudal_solicitado_m3_s"),
         ("transported", "caudal_transportado_m3_s"),

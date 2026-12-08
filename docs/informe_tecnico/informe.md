@@ -12,7 +12,7 @@ El dibujo aplica capas y un orden por baricentro para reducir cruces. Los recorr
 
 ## Modelo de simulación
 
-Cada fuente recibe 48,5 ha. El método racional calcula el aporte como **0,00278 × C × I × A** en m³/s. El algoritmo convierte el caudal a volumen con la duración de cada paso, limita el transporte según la capacidad dada por el docente y conserva el remanente en los pozos. La velocidad nominal de 1 m/s y la longitud determinan los pasos de tránsito. El indicador de utilización se calcula con la demanda nueva asignada y la capacidad de transporte.
+Cada fuente recibe 48,5 ha. El método racional calcula el aporte como **0,00278 × C × I × A** en m³/s. El algoritmo convierte el caudal a volumen con la duración de cada paso, limita el transporte según la capacidad dada por el docente y conserva el remanente en los pozos. La velocidad nominal de 1 m/s y la longitud determinan los pasos de tránsito. La utilización transportada es el caudal transportado dividido por la capacidad, en porcentaje. La demanda relativa se calcula con el caudal solicitado y permite identificar sobrecarga cuando supera el 100 %.
 
 ## Resultados de referencia
 
@@ -38,6 +38,6 @@ En estas corridas los escenarios lluviosos descargan el mismo volumen durante el
 
 ## Conclusiones y límites
 
-El modelo muestra la propagación del agua, la sobrecarga relativa y la distribución del volumen dentro de la red. Usa una intensidad constante por escenario, velocidad nominal y un reparto proporcional a la capacidad en las bifurcaciones. El almacenamiento en pozos es una simplificación académica que permite seguir contabilizando el agua retenida. El porcentaje de utilización representa demanda relativa a capacidad. El esquema del grafo muestra conexiones y sentidos de flujo.
+El modelo muestra la propagación del agua, la sobrecarga relativa y la distribución del volumen dentro de la red. Usa una intensidad constante por escenario, velocidad nominal y un reparto proporcional a la capacidad en las bifurcaciones. El almacenamiento en pozos es una simplificación académica que permite seguir contabilizando el agua retenida. El esquema del grafo muestra conexiones y sentidos de flujo.
 
 Para la sustentación, use el [recorrido de demostración](../../README.md#demostración) y las [capturas](../evidencias).
