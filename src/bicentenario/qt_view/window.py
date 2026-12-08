@@ -401,7 +401,7 @@ class SewerWindow(QMainWindow):
             self.slider.setValue(step)
         self.clock.setText(f"{frame.time_min:g} min  ·  paso {step} de {self.playback.last_step}")
         self.network.canvas.show_frame(frame)
-        self.series.set_time(frame.time_min)
+        self.series.set_frame(frame)
         overloads = sum(state.utilization_pct > 100 + 1e-9 for state in frame.pipes.values())
         self.summary.setText(
             f"{overloads} de {len(frame.pipes)} tuberías sobre el 100 %\n"
@@ -444,8 +444,7 @@ class SewerWindow(QMainWindow):
 
     def _refresh_selection(self):
         self.series.set_series(self.history, self.app.pipe(self.selected))
-        if self.frame is not None:
-            self.series.set_time(self.frame.time_min)
+        self.series.set_frame(self.frame)
         self._show_routes()
         self._show_inspector()
         self.peak_button.setEnabled(self.selected in self._peak_index)

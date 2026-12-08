@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QSignalBlocker, Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QHBoxLayout, QHeaderView, QLabel, QTableWidget, QTableWidgetItem, QVBoxLayout,
@@ -17,6 +17,7 @@ from bicentenario.view.color_scale import classify
 _METRICS = (
     ("Descargado", "discharged_m3"), ("Retenido en pozos", "stored_m3"),
     ("En tránsito", "in_transit_m3"), ("Lluvia acumulada", "rainfall_m3"),
+    ("Demanda máxima por tubería", "peak"),
 )
 
 
@@ -44,8 +45,11 @@ class FlowPlot(Surface):
         bar = QHBoxLayout()
         self.title = heading("Caudal por tubería")
         bar.addWidget(self.title, 1)
+        self.instant = label_style(QLabel(), color=palette.PRIMARY, bold=True)
+        bar.addWidget(self.instant)
         self.demand = QCheckBox("Demanda")
         self.demand.setChecked(True)
+        self.demand.setToolTip("Mostrar la curva de caudal solicitado")
         bar.addWidget(self.demand)
         box.addLayout(bar)
         self.plot = plot_widget(bottom="Tiempo (min)", left="m³/s")
@@ -59,23 +63,49 @@ class FlowPlot(Surface):
         self.plot.plot(pen=self.capacity.pen, name="Capacidad")
         self.cursor = pg.InfiniteLine(angle=90, pen=pg.mkPen(palette.MUTED, style=Qt.PenStyle.DotLine))
         self.plot.addItem(self.cursor, ignoreBounds=True)
+        self.requested_point = self._marker(palette.UPSTREAM)
+        self.transported_point = self._marker(palette.PLOT_TRANSPORT)
         self.plot.scene().sigMouseClicked.connect(self._choose_time)
+        self.plot.setToolTip("Haz clic en un instante para consultarlo en toda la simulación.")
         self.demand.toggled.connect(self._show_demand)
         box.addWidget(self.plot, 1)
+        readings = QHBoxLayout()
+        self.readings = {}
+        for field, caption, color in (
+            ("requested", "Solicitado", palette.UPSTREAM),
+            ("transported", "Transportado", palette.PLOT_TRANSPORT),
+            ("capacity", "Capacidad", palette.PLOT_CAPACITY),
+        ):
+            measure = QVBoxLayout()
+            measure.setSpacing(0)
+            measure.addWidget(label_style(QLabel(caption), color=color, size=9))
+            value = heading("—", 10)
+            self.readings[field] = value
+            measure.addWidget(value)
+            readings.addLayout(measure, 1)
+        box.addLayout(readings)
         self.clear()
 
+    def _marker(self, color):
+        point = pg.ScatterPlotItem(size=9, pen=pg.mkPen(palette.SHEET, width=1.5), brush=color)
+        point.setZValue(10)
+        self.plot.addItem(point, ignoreBounds=True)
+        return point
+
     def clear(self):
+        self._pipe = None
         self.title.setText("Caudal por tubería")
         self.requested.setData([], [])
         self.transported.setData([], [])
         self.capacity.hide()
-        self.cursor.hide()
+        self.set_frame(None)
 
     def set_series(self, history, pipe):
         if history is None or pipe is None:
             self.clear()
             return
-        self.title.setText(f"Caudal en {pipe.id} · {pipe.from_node} → {pipe.to_node}")
+        self._pipe = pipe
+        self.title.setText(f"Caudal en {pipe.id}")
         times, requested, transported = [], [], []
         for frame in history:
             state = frame.pipes[pipe.id]
@@ -86,14 +116,34 @@ class FlowPlot(Surface):
         self.transported.setData(times, transported)
         self.capacity.setValue(pipe.qmax)
         self.capacity.show()
-        self.cursor.show()
         self._show_demand(self.demand.isChecked())
 
-    def set_time(self, time_min: float):
+    def set_frame(self, frame):
+        if frame is None or self._pipe is None:
+            self.instant.clear()
+            self.cursor.hide()
+            self.requested_point.setData([], [])
+            self.transported_point.setData([], [])
+            for label in self.readings.values():
+                label.setText("—")
+            return
+        time_min = frame.time_min
+        state = frame.pipes[self._pipe.id]
+        self.instant.setText(f"{time_min:g} min")
         self.cursor.setValue(time_min)
+        self.cursor.show()
+        self.requested_point.setData([time_min], [state.requested_m3_s])
+        self.transported_point.setData([time_min], [state.transported_m3_s])
+        for field, value in (
+            ("requested", state.requested_m3_s),
+            ("transported", state.transported_m3_s),
+            ("capacity", self._pipe.qmax),
+        ):
+            self.readings[field].setText(f"{value:.6f} m³/s")
 
     def _show_demand(self, enabled):
         self.requested.setVisible(enabled)
+        self.requested_point.setVisible(enabled)
         self.plot.enableAutoRange()
 
     def _choose_time(self, event):
@@ -123,12 +173,16 @@ class ComparisonPanel(Surface):
         self.summary = label_style(QLabel(), color=palette.MUTED)
         self.summary.setWordWrap(True)
         layout.addWidget(self.summary)
-        self.volume_selector = QComboBox()
+        metrics = QHBoxLayout()
+        self.metric_selector = QComboBox()
         for name, field in _METRICS:
-            self.volume_selector.addItem(name, field)
-        self.volume_selector.setEnabled(False)
-        self.volume_selector.currentIndexChanged.connect(self._render_bars)
-        layout.addWidget(self.volume_selector)
+            self.metric_selector.addItem(name, field)
+        self.metric_selector.setEnabled(False)
+        self.metric_selector.currentIndexChanged.connect(self._render_bars)
+        metrics.addWidget(self.metric_selector)
+        self.metric_detail = heading("", 11, palette.PRIMARY)
+        metrics.addWidget(self.metric_detail, 1)
+        layout.addLayout(metrics)
         axis = pg.AxisItem(orientation="bottom")
         axis.setTicks([[(1, "Escenario A"), (2, "Escenario B")]])
         self.plot = plot_widget(left="m³", axis_items={"bottom": axis})
@@ -138,10 +192,13 @@ class ComparisonPanel(Surface):
         layout.addWidget(self.plot, 2)
         self.table = QTableWidget(0, 4)
         self.table.setHorizontalHeaderLabels(["Tubería", "Máximo A (%)", "Máximo B (%)", "Cambio (pp)"])
+        self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.setAlternatingRowColors(True)
         self.table.verticalHeader().hide()
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.table.itemSelectionChanged.connect(self._update_selected_metric)
         layout.addWidget(self.table, 3)
         self.set_scenarios([])
 
@@ -158,11 +215,12 @@ class ComparisonPanel(Surface):
             else "Carga un archivo con al menos dos escenarios para comparar."
         )
         self.last_error = self._result = None
-        self.metric_reset()
+        self._reset_metrics()
 
-    def metric_reset(self):
-        self.table.setRowCount(0)
-        self.volume_selector.setEnabled(False)
+    def _reset_metrics(self):
+        with QSignalBlocker(self.table):
+            self.table.setRowCount(0)
+        self.metric_selector.setEnabled(False)
         self._render_bars()
 
     def compare(self):
@@ -173,37 +231,66 @@ class ComparisonPanel(Surface):
             self.last_error = str(exc)
             self._result = None
             self.summary.setText(self.last_error)
-            self.metric_reset()
+            self._reset_metrics()
             return
         self.last_error = None
         self._result = result
         self.summary.setText(
             f"{params.duration_min:g} min de simulación · intervalo de {params.step_min:g} min\n{result.summary()}"
         )
-        self.volume_selector.setEnabled(result.volumes_a is not None and result.volumes_b is not None)
-        self.table.setRowCount(len(result.per_pipe))
-        for row, (pipe_id, a, b, delta) in enumerate(result.to_rows()):
-            for col, value in enumerate((pipe_id, f"{a:.2f}", f"{b:.2f}", f"{delta:+.2f}")):
-                cell = QTableWidgetItem(value)
-                if col:
-                    cell.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-                if col == 2:
-                    tint = QColor(classify(b).color)
-                    tint.setAlpha(54)
-                    cell.setBackground(tint)
-                self.table.setItem(row, col, cell)
+        self.metric_selector.setEnabled(True)
+        previous = self.table.item(self.table.currentRow(), 0)
+        previous_pipe_id = previous.text() if previous is not None else None
+        selected_row = 0
+        with QSignalBlocker(self.table):
+            self.table.setRowCount(len(result.per_pipe))
+            for row, (pipe_id, a, b, delta) in enumerate(result.to_rows()):
+                if pipe_id == previous_pipe_id:
+                    selected_row = row
+                for col, value in enumerate((pipe_id, f"{a:.2f}", f"{b:.2f}", f"{delta:+.2f}")):
+                    cell = QTableWidgetItem(value)
+                    if col:
+                        cell.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                    if col == 2:
+                        tint = QColor(classify(b).color)
+                        tint.setAlpha(54)
+                        cell.setBackground(tint)
+                    self.table.setItem(row, col, cell)
+            if result.per_pipe:
+                self.table.selectRow(selected_row)
         self._render_bars()
+
+    def _update_selected_metric(self):
+        if self.metric_selector.currentData() == "peak":
+            self._render_bars()
 
     def _render_bars(self):
         self.plot.clear()
+        self.metric_detail.clear()
+        field = self.metric_selector.currentData()
+        peak = field == "peak"
+        unit = "%" if peak else "m³"
+        self.plot.setLabel("left", "% de capacidad" if peak else unit, color=palette.MUTED)
         result = self._result
-        if result is None or result.volumes_a is None or result.volumes_b is None:
+        if result is None:
             return
-        field = self.volume_selector.currentData()
-        values = (getattr(result.volumes_a, field), getattr(result.volumes_b, field))
+        if peak:
+            selected = self.table.selectedIndexes()
+            if not selected:
+                self.metric_detail.setText("Selecciona una tubería en la tabla")
+                return
+            row = result.per_pipe[selected[0].row()]
+            values = (row.a_pct, row.b_pct)
+            self.metric_detail.setText(f"{row.pipe_id} · B − A {row.delta_pct:+,.2f} pp")
+        else:
+            if result.volumes_a is None or result.volumes_b is None:
+                self.metric_detail.setText("Volumen no disponible para esta comparación")
+                return
+            values = (getattr(result.volumes_a, field), getattr(result.volumes_b, field))
+            self.metric_detail.setText(f"B − A {values[1] - values[0]:+,.2f} m³")
         for x, value, color in zip((1, 2), values, (palette.UPSTREAM, palette.DOWNSTREAM)):
             self.plot.addItem(pg.BarGraphItem(x=[x], height=[value], width=0.46, brush=color, pen=None))
-            annotation = pg.TextItem(f"{value:,.2f} m³", color=palette.INK, anchor=(0.5, 1.1))
+            annotation = pg.TextItem(f"{value:,.2f} {unit}", color=palette.INK, anchor=(0.5, 1.1))
             annotation.setPos(x, value)
             self.plot.addItem(annotation, ignoreBounds=True)
         self.plot.setYRange(0, max(1, max(values) * 1.3), padding=0)
