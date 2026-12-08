@@ -1,8 +1,3 @@
-"""Comparación del comportamiento de la red bajo dos escenarios (RF11).
-
-Función pura: recibe dos historiales y devuelve datos inmutables, sin tocar la
-interfaz. La vista o el exportador deciden después cómo presentarlos.
-"""
 
 from __future__ import annotations
 

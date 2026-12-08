@@ -1,7 +1,3 @@
-"""BFS (recorrido en amplitud) con la ``Queue`` de la Parte A.
-
-La cola es propia: no se usa ``collections.deque`` ni la de Persona B.
-"""
 
 from __future__ import annotations
 

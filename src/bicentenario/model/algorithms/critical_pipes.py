@@ -1,11 +1,3 @@
-"""Identificación y clasificación de tuberías críticas (RF10).
-
-Los umbrales son los de la sección 7 de la guía y coinciden con
-``view/color_scale.py``: 0–25 verde, >25–50 amarillo, >50–75 naranja,
->75–100 rojo, >100 rojo oscuro. Se definen aquí como constantes propias para
-que ``model`` no importe la vista; si se cambia la escala, hay que sincronizar
-ambos módulos.
-"""
 
 from __future__ import annotations
 

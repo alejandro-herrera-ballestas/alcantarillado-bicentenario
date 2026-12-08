@@ -1,7 +1,4 @@
 """Búsqueda y consulta por identificador usando la ``HashTable`` propia.
-
-Da soporte a RF08/RF11: buscar tuberías, nodos y escenarios con tolerancia a
-mayúsculas, espacios y al prefijo ``P`` (p. ej. ``"12"`` → ``"P12"``).
 """
 
 from __future__ import annotations

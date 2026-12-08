@@ -1,7 +1,4 @@
 """Verifica que el volumen de lluvia termine descargado, almacenado o en tránsito.
-
-Los historiales antiguos, que solo registran caudales ofrecidos, se comprueban
-con el balance de caudales disponible en esos estados.
 """
 
 from __future__ import annotations

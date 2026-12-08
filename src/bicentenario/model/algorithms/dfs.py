@@ -1,5 +1,4 @@
-"""DFS (recorrido en profundidad) con la ``Stack`` de la Parte A.
-
+"""DFS
 Se apilan los vecinos en orden inverso para que la pila saque primero el de
 menor clave natural; así el recorrido coincide con una DFS recursiva que
 visitara las adyacencias ordenadas.

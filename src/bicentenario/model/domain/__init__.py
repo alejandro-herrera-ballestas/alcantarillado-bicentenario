@@ -1,4 +1,4 @@
-"""Clases de dominio de la Parte A (vértices, aristas, cuencas y escenarios)."""
+"""Clases de dominio (vértices, aristas, cuencas y escenarios)."""
 
 from bicentenario.model.domain.manhole import Manhole, NodeKind
 from bicentenario.model.domain.pipe import Pipe

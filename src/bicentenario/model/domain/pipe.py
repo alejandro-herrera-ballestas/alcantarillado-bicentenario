@@ -1,8 +1,4 @@
 """Tubería (arista dirigida del grafo).
-
-Los nombres de campo son idénticos a los de ``io.records.PipeRecord`` y a los
-que Persona B espera en su protocolo ``PipeLike``. ``from_record`` hace la
-conversión por atributos, sin importar el paquete ``io``.
 """
 
 from __future__ import annotations

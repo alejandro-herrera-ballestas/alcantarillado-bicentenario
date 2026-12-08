@@ -1,6 +1,4 @@
 """Pozo de inspección / alcantarilla (vértice del grafo).
-
-``node_id`` coincide con el campo que Persona B usa en ``NodeState``.
 """
 
 from __future__ import annotations

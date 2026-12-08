@@ -1,4 +1,4 @@
-"""Algoritmos de la Parte A: recorridos, consultas y análisis de resultados."""
+"""Algoritmos recorridos, consultas y análisis de resultados."""
 
 from bicentenario.model.algorithms.bfs import (
     bfs,
