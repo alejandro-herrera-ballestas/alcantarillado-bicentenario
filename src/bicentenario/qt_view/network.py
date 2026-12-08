@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from math import hypot
 from time import monotonic
@@ -54,8 +55,22 @@ def _toward(start: QPointF, end: QPointF, distance: float) -> QPointF:
     return start + delta * (min(distance, length / 3) / length) if length else start
 
 
+def _offset_route(points, offset):
+    """Separa el centro del trazo manteniendo los dos extremos de la conexión."""
+    start, end = points[0], points[-1]
+    direction = end - start
+    length = hypot(direction.x(), direction.y())
+    if not length:
+        return points
+    shift = QPointF(-direction.y(), direction.x()) * (offset / length)
+    entry = start + (points[1] - start) * 0.24
+    exit_ = end + (points[-2] - end) * 0.24
+    return [start, entry + shift, *(point + shift for point in points[1:-1]), exit_ + shift, end]
+
+
 class NetworkCanvas(QGraphicsView):
     pipe_selected = Signal(object)
+    node_selected = Signal(str)
     viewport_changed = Signal()
     DOMAIN = QRectF(0, 0, 1120, 490)
     PIPE_CLICK_RADIUS = 7
@@ -70,6 +85,8 @@ class NetworkCanvas(QGraphicsView):
         self.setTransformationAnchor(QGraphicsView.ViewportAnchor.NoAnchor)
         self.setFrameShape(QFrame.Shape.NoFrame)
         self._pipes: dict[str, PipeDrawing] = {}
+        self._nodes: dict[str, QPointF] = {}
+        self._node_selection = None
         self._colors: dict[str, str] = {}
         self._peaks: dict[str, tuple[CriticalPipe, float]] = {}
         self.color_mode = "transported"
@@ -103,6 +120,8 @@ class NetworkCanvas(QGraphicsView):
         self.timer.stop()
         self.scene().clear()
         self._pipes.clear()
+        self._nodes.clear()
+        self._node_selection = None
         self._colors.clear()
         self._peaks.clear()
         self.color_mode = "transported"
@@ -110,9 +129,18 @@ class NetworkCanvas(QGraphicsView):
         self._wet = ()
         self._phase = 0.0
         paths = paths or {}
+        pipes = tuple(pipes)
+        counts = Counter((pipe.from_node, pipe.to_node) for pipe in pipes)
+        positions = defaultdict(int)
         for pipe in pipes:
             a, b = pipe.from_node, pipe.to_node
             points = [self._position(p) for p in (layout[a], *paths.get((a, b), ()), layout[b])]
+            group = a, b
+            if counts[group] > 1:
+                offset = (positions[group] - (counts[group] - 1) / 2) * 16
+                if offset:
+                    points = _offset_route(points, offset)
+                positions[group] += 1
             points[0] = _toward(points[0], points[1], 13)
             points[-1] = _toward(points[-1], points[-2], 13)
             line_path = QPainterPath(points[0])
@@ -145,6 +173,7 @@ class NetworkCanvas(QGraphicsView):
             self._pipes[pipe_id].halo.setPath(visible_path)
         for node, position in layout.items():
             xy = self._position(position)
+            self._nodes[node] = xy
             pen = QPen(QColor(palette.UPSTREAM), 1.7)
             if node in sinks:
                 circle = self.scene().addRect(-10, -10, 20, 20, pen, QColor(palette.CHARCOAL))
@@ -153,6 +182,7 @@ class NetworkCanvas(QGraphicsView):
                 circle = self.scene().addEllipse(-10, -10, 20, 20, pen, QColor(fill))
             circle.setPos(xy)
             circle.setZValue(4)
+            circle.setData(0, node)
             label = self.scene().addSimpleText(node)
             font = label.font()
             font.setPixelSize(12)
@@ -161,7 +191,21 @@ class NetworkCanvas(QGraphicsView):
             label.setBrush(QColor(palette.WHITE if node in sinks else palette.INK))
             label.setPos(xy.x() - label.boundingRect().width() / 2, xy.y() - label.boundingRect().height() / 2)
             label.setZValue(5)
+            label.setData(0, node)
+        self._node_selection = self.scene().addEllipse(-15, -15, 30, 30, QPen(QColor(palette.ELECTRIC_BLUE), 2.8))
+        self._node_selection.setZValue(2)
+        self._node_selection.hide()
         self.fit_network()
+
+    def select_node(self, node_id, *, reveal=False):
+        if self._node_selection is None:
+            return
+        center = self._nodes.get(node_id)
+        self._node_selection.setVisible(center is not None)
+        if center is not None:
+            self._node_selection.setPos(center)
+            if reveal:
+                self._move_camera(center, max(self.transform().m11(), self.fit_scale * 1.65))
 
     def _paint_pipe(self, pipe_id, color):
         drawing = self._pipes[pipe_id]
@@ -254,6 +298,8 @@ class NetworkCanvas(QGraphicsView):
             item for drawing in self._pipes.values()
             for item in (drawing.halo, drawing.pulse) if item.isVisible()
         ]
+        if self._node_selection is not None and self._node_selection.isVisible():
+            overlays.append(self._node_selection)
         for item in overlays:
             item.hide()
         try:
@@ -399,7 +445,15 @@ class NetworkCanvas(QGraphicsView):
         super().mouseReleaseEvent(event)
         if event.button() == Qt.MouseButton.LeftButton and not self._dragged:
             if (point - self._start).manhattanLength() <= 5:
-                self.pipe_selected.emit(self._pipe_at(point))
+                node = self._node_at(point)
+                if node is not None:
+                    self.node_selected.emit(node)
+                else:
+                    self.pipe_selected.emit(self._pipe_at(point))
+
+    def _node_at(self, position: QPoint) -> str | None:
+        item = self.itemAt(position)
+        return item.data(0) if item is not None else None
 
     def _pipe_at(self, position: QPoint) -> str | None:
         point = self.mapToScene(position)
@@ -417,6 +471,10 @@ class NetworkCanvas(QGraphicsView):
 
     def viewportEvent(self, event):
         if event.type() == QEvent.Type.ToolTip:
+            node = self._node_at(event.pos())
+            if node is not None:
+                QToolTip.showText(event.globalPos(), f"Nodo {node} · Haz clic para consultar la ficha", self.viewport())
+                return True
             pipe_id = self._pipe_at(event.pos())
             if pipe_id is None:
                 QToolTip.hideText()

@@ -237,13 +237,18 @@ class ComparisonPanel(Surface):
     def compare(self):
         try:
             params = self._read_params()
-            result = self._compare(self.scenario_a.currentData(), self.scenario_b.currentData(), params)
+            self._compare(self.scenario_a.currentData(), self.scenario_b.currentData(), params,
+                          lambda result: self.show_result(params, result), self.show_error)
         except BicentenarioError as exc:
-            self.last_error = str(exc)
-            self._result = None
-            self.summary.setText(self.last_error)
-            self._reset_metrics()
-            return
+            self.show_error(str(exc))
+
+    def show_error(self, message):
+        self.last_error = message
+        self._result = None
+        self.summary.setText(message)
+        self._reset_metrics()
+
+    def show_result(self, params, result):
         self.last_error = None
         self._result = result
         self.summary.setText(

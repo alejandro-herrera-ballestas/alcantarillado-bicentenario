@@ -53,6 +53,9 @@ def search_by_id(
                 return graph.get_pipe(found)
         return None
     if kind in ("node", "manhole", "nodo"):
+        node = graph.get_node(query.upper())
+        if node is not None:
+            return node
         index = _build_index(graph.node_ids())
         found = index.get(query)
         return None if found is None else graph.get_node(found)

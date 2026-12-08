@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import sys
+from copy import copy
 from pathlib import Path
 
 from PySide6.QtCore import QSignalBlocker, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QKeySequence, QPalette, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QCheckBox, QComboBox, QFileDialog, QFormLayout, QGridLayout,
-    QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMainWindow, QMessageBox, QPushButton,
+    QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMainWindow, QMessageBox, QProgressDialog, QPushButton,
     QSlider, QSplitter, QStackedWidget, QStatusBar, QTabWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
@@ -26,7 +27,11 @@ from bicentenario.qt_view.chrome import DesktopStyle, NavigationButton, Surface,
 from bicentenario.qt_view.network import NetworkPanel
 from bicentenario.qt_view.pdf_report import save_pdf
 from bicentenario.qt_view.plots import ComparisonPanel, FlowPlot
+from bicentenario.qt_view.simulation_job import SimulationJob
 from bicentenario.view.color_scale import LEVELS
+
+BACKGROUND_RECORDS = 40_000
+MAX_JOB_RECORDS = 500_000
 
 
 def _card():
@@ -66,9 +71,11 @@ class SewerWindow(QMainWindow):
         self.resize(1380, 800)
         self.app = AppController()
         self.playback = PlaybackController(QtScheduler(self), self._show_frame, self._update_controls)
-        self.history = self.frame = self.selected = None
+        self.history = self.frame = self.selected = self.selected_node = None
         self._peaks = []
         self._peak_index = {}
+        self._job = self._progress = None
+        self._close_after_job = False
         self._build()
         self._update_controls(PlaybackState.EMPTY)
         if default_data and default_data.is_file():
@@ -123,8 +130,9 @@ class SewerWindow(QMainWindow):
         self.search_box = QWidget()
         search_layout = QHBoxLayout(self.search_box)
         search_layout.setContentsMargins(7, 0, 0, 0)
-        self.search = QLineEdit(placeholderText="Tubería, ej. P25")
+        self.search = QLineEdit(placeholderText="P25 o nodo 31")
         self.search.setMaximumWidth(145)
+        self.search.setToolTip("Escribe P25 para una tubería o nodo 31 para consultar un nodo.")
         self.search.returnPressed.connect(lambda: self._safe(self._search))
         self.search_shortcut = QShortcut(QKeySequence("Ctrl+F"), self)
         self.search_shortcut.activated.connect(self._focus_search)
@@ -135,7 +143,7 @@ class SewerWindow(QMainWindow):
 
         self.pages = QStackedWidget()
         self.simulation_page = self._build_simulation_page()
-        self.comparison = ComparisonPanel(self.app.compare_scenarios, self._params)
+        self.comparison = ComparisonPanel(self._compare, self._params)
         self.reports_page = self._build_reports_page()
         for page in (self.simulation_page, self.comparison, self.reports_page):
             self.pages.addWidget(page)
@@ -149,6 +157,7 @@ class SewerWindow(QMainWindow):
         study = QSplitter(Qt.Orientation.Vertical)
         self.network = NetworkPanel()
         self.network.canvas.pipe_selected.connect(self._select_on_map)
+        self.network.canvas.node_selected.connect(self._select_node)
         self.network.connections.toggled.connect(self._show_routes)
         self.network.flow.toggled.connect(self._update_animation)
         network_area = QWidget()
@@ -219,6 +228,20 @@ class SewerWindow(QMainWindow):
         inspector_layout.addWidget(self.downstream_note)
         inspector_layout.addStretch()
         side.addTab(self.inspector, "Tubería")
+        self.node_inspector, node_layout = _card()
+        fields = QFormLayout()
+        self.node_values = {}
+        for field, label in (
+            ("id", "Nodo"), ("kind", "Tipo"), ("incoming", "Tuberías entrantes"),
+            ("outgoing", "Tuberías salientes"), ("time", "Instante"),
+            ("flow", "Caudal recibido"), ("stored", "Volumen retenido"),
+        ):
+            value = QLabel("—")
+            self.node_values[field] = value
+            fields.addRow(label, value)
+        node_layout.addLayout(fields)
+        node_layout.addStretch()
+        side.addTab(self.node_inspector, "Nodo")
         side.setMinimumWidth(285)
         self.side = side
         body.addWidget(side)
@@ -360,10 +383,12 @@ class SewerWindow(QMainWindow):
             self._safe(lambda: self.load_data(folder))
 
     def load_data(self, path):
+        if self._job is not None:
+            self._job.cancel()
         self.comparison.set_scenarios([])
         self.report_destination.clear()
         self.playback.clear()
-        self.history = self.frame = self.selected = None
+        self.history = self.frame = self.selected = self.selected_node = None
         self._peaks.clear()
         self._peak_index.clear()
         self.scenario.clear()
@@ -375,6 +400,7 @@ class SewerWindow(QMainWindow):
         self.slider.setRange(0, 0)
         self._fill_ranking()
         self._refresh_selection()
+        self._show_node_inspector()
         try:
             report = self.app.load(path)
         finally:
@@ -407,9 +433,18 @@ class SewerWindow(QMainWindow):
         if scenario is None:
             raise InputValidationError("Selecciona un escenario de lluvia.")
         params = self._params()
-        self.history = self.app.run_simulation(scenario, params)
+
+        def operation(model, on_step):
+            history = model.run_simulation(scenario, params, on_step=on_step)
+            return model.last_run, critical_pipes(history)
+
+        self._run_job(params, 1, "Calculando la simulación…", operation, self._accept_run)
+
+    def _accept_run(self, result):
+        run, self._peaks = result
+        self.app.last_run = run
+        self.history = run.history
         self.report_destination.clear()
-        self._peaks = critical_pipes(self.history)
         self._peak_index = {row.pipe_id: row for row in self._peaks}
         with QSignalBlocker(self.slider):
             self.slider.setRange(0, len(self.history) - 1)
@@ -418,6 +453,69 @@ class SewerWindow(QMainWindow):
         self.playback.load(self.history)
         self.network.set_peaks(self._peaks, self.history)
         self.playback.start()
+
+    def _compare(self, scenario_a, scenario_b, params, show_result, show_error):
+        def operation(model, on_step):
+            model.compare_scenarios(scenario_a, scenario_b, params, on_step=on_step)
+            return model.last_comparison
+
+        def accept(comparison):
+            self.app.last_comparison = comparison
+            show_result(comparison.result)
+
+        self._run_job(params, 2, "Comparando escenarios…", operation, accept, show_error)
+
+    def _run_job(self, params, runs, title, operation, accept, on_error=None):
+        if self._job is not None:
+            return
+        graph = self.app.graph
+        if graph is None:
+            raise InputValidationError("Cargue la red de alcantarillado antes de iniciar el cálculo.")
+        records = (params.n_steps + 1) * runs * (len(graph) + graph.edge_count())
+        if records > MAX_JOB_RECORDS:
+            raise InputValidationError(
+                f"Este cálculo guardaría {records:,} estados de nodos y tuberías. "
+                f"El máximo es {MAX_JOB_RECORDS:,}. Reduzca la duración o aumente el intervalo."
+            )
+
+        model = copy(self.app)
+        if records < BACKGROUND_RECORDS:
+            accept(operation(model, None))
+            return
+
+        self._job = SimulationJob(self, lambda on_step: operation(model, on_step),
+                                  runs * params.n_steps, accept, on_error)
+        self._progress = QProgressDialog(title, "Cancelar", 0, 100, self)
+        self._progress.setWindowTitle("Ciudad Bicentenario")
+        self._progress.setAutoClose(False)
+        self._progress.setAutoReset(False)
+        self._progress.setValue(0)
+        self._progress.canceled.connect(self._job.cancel)
+        self._job.progress.connect(self._progress.setValue)
+        self._job.finished.connect(self._finish_job)
+        self._update_controls(self.playback.state)
+        self._progress.show()
+        self._job.start()
+
+    def _finish_job(self):
+        job, progress = self._job, self._progress
+        self._job = self._progress = None
+        progress.hide()
+        progress.deleteLater()
+        job.deleteLater()
+        if self._close_after_job:
+            self.close()
+            return
+        self._update_controls(self.playback.state)
+        if job.cancelled:
+            self.statusBar().showMessage("Cálculo cancelado.")
+        elif job.error is not None:
+            if job.on_error is not None:
+                job.on_error(job.error)
+            else:
+                QMessageBox.warning(self, "Error de simulación", job.error)
+        else:
+            job.accept(job.result)
 
     def _show_frame(self, step, frame):
         self.frame = frame
@@ -432,10 +530,11 @@ class SewerWindow(QMainWindow):
             f"{frame.discharged_m3:.3f} m³ descargados en el intervalo"
         )
         self._show_inspector()
+        self._show_node_inspector()
 
     def _update_controls(self, state):
         loaded = self.app.loaded
-        idle = state in (PlaybackState.EMPTY, PlaybackState.READY, PlaybackState.FINISHED)
+        idle = self._job is None and state in (PlaybackState.EMPTY, PlaybackState.READY, PlaybackState.FINISHED)
         self.start.setEnabled(loaded and idle)
         self.pause.setEnabled(state is PlaybackState.RUNNING)
         self.resume.setEnabled(state is PlaybackState.PAUSED)
@@ -443,6 +542,7 @@ class SewerWindow(QMainWindow):
         self.slider.setEnabled(self.history is not None)
         for control in (self.duration, self.interval, self.scenario):
             control.setEnabled(loaded and idle)
+        self.comparison.execute.setEnabled(self._job is None and self.comparison.scenario_a.count() > 1)
         self.warnings.setEnabled(self.app.report is not None)
         self._refresh_report()
         self._update_animation()
@@ -475,6 +575,10 @@ class SewerWindow(QMainWindow):
         self.peak_button.setEnabled(self.selected in self._peak_index)
 
     def _select(self, pipe_id):
+        if self.selected_node is not None:
+            self.selected_node = None
+            self.network.canvas.select_node(None)
+            self._show_node_inspector()
         if pipe_id == self.selected:
             return
         self.selected = pipe_id
@@ -489,9 +593,37 @@ class SewerWindow(QMainWindow):
             self.side.setCurrentWidget(self.inspector)
 
     def _search(self):
-        pipe_id = self.app.find_pipe(self.search.text())
+        text = self.search.text().strip()
+        parts = text.split(maxsplit=1)
+        if parts and parts[0].casefold() == "nodo":
+            node_id = self.app.find_node(parts[1] if len(parts) > 1 else "")
+            self._select_node(node_id, reveal=True)
+            return
+        pipe_id = self.app.find_pipe(text)
         self._select(pipe_id)
         self.network.canvas.center_selection()
+
+    def _select_node(self, node_id, *, reveal=False):
+        self._select(None)
+        self.selected_node = node_id
+        self.network.canvas.select_node(node_id, reveal=reveal)
+        self._show_node_inspector()
+        self.side.setCurrentWidget(self.node_inspector)
+
+    def _show_node_inspector(self):
+        graph = self.app.graph
+        node = graph.get_node(self.selected_node) if graph is not None else None
+        values = {}
+        if node is not None:
+            incoming, outgoing = graph.degree(node.node_id)
+            kind = "Sumidero" if node.is_sink else "Fuente" if node.is_source else "Pozo de inspección"
+            values = {"id": node.node_id, "kind": kind, "incoming": str(incoming), "outgoing": str(outgoing)}
+            state = self.frame.nodes.get(node.node_id) if self.frame is not None else None
+            if state is not None:
+                values.update(time=f"{self.frame.time_min:g} min", flow=f"{state.inflow:.6f} m³/s",
+                              stored=f"{state.stored:.3f} m³")
+        for field, widget in self.node_values.items():
+            widget.setText(values.get(field, "—"))
 
     def _select_on_map(self, pipe_id):
         self._select(pipe_id)
@@ -610,6 +742,11 @@ class SewerWindow(QMainWindow):
         self.statusBar().showMessage(message)
 
     def closeEvent(self, event):
+        if self._job is not None:
+            self._close_after_job = True
+            self._job.cancel()
+            event.ignore()
+            return
         self.playback.dispose()
         self.network.canvas.camera.stop()
         self.network.canvas.timer.stop()

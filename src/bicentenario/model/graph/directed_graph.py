@@ -1,10 +1,8 @@
 """Grafo dirigido propio de la Parte A (RF02, guía §5.1).
 
-No se usa NetworkX ni ``dict`` como grafo: la red se guarda como **listas de
-adyacencia** salientes y entrantes. Un ``dict`` nativo se usa únicamente como
-contenedor indexado por ID, y la ``HashTable`` propia para consultas por
-identificador. Las listas de adyacencia se devuelven ordenadas con
-``natural_key`` para que BFS/DFS sean deterministas (supuesto S6).
+La red usa listas de adyacencia salientes y entrantes. Una ``HashTable``
+propia indexa los nodos y otra indexa las tuberías. Las adyacencias se
+devuelven con ``natural_key`` para que BFS y DFS sean deterministas.
 """
 
 from __future__ import annotations
@@ -32,7 +30,7 @@ class DirectedGraph:
     __slots__ = ("_nodes", "_out", "_in", "_pipes")
 
     def __init__(self) -> None:
-        self._nodes: dict[str, Manhole] = {}
+        self._nodes: HashTable[str, Manhole] = HashTable()
         self._out: dict[str, list[str]] = {}
         self._in: dict[str, list[str]] = {}
         self._pipes: HashTable[str, Pipe] = HashTable()
@@ -43,16 +41,10 @@ class DirectedGraph:
         manhole = node if isinstance(node, Manhole) else Manhole(str(node).strip())
         if not manhole.node_id:
             raise InputValidationError("El ID de nodo no puede estar vacío.")
-        if manhole.node_id in self._nodes:
-            previous = self._nodes[manhole.node_id]
-            if manhole.kind is not NodeKind.MANHOLE:
-                self._nodes[manhole.node_id] = Manhole(manhole.node_id, manhole.kind)
-            elif previous.kind is NodeKind.MANHOLE:
-                return
-            else:
-                manhole = previous
+        if manhole.kind is NodeKind.MANHOLE and manhole.node_id in self._nodes:
+            return
         identifier = manhole.node_id
-        self._nodes[identifier] = manhole
+        self._nodes.put(identifier, manhole)
         self._out.setdefault(identifier, [])
         self._in.setdefault(identifier, [])
 
@@ -109,7 +101,7 @@ class DirectedGraph:
     # --------------------------------------------------------------- consultas
     def node_ids(self) -> list[str]:
         """Todos los vértices en orden natural."""
-        return sorted(self._nodes, key=natural_key)
+        return sorted(self._nodes.keys(), key=natural_key)
 
     def pipe_ids(self) -> list[str]:
         """Todas las tuberías en orden natural (P1, P2, …, P10)."""
