@@ -10,8 +10,8 @@ from PySide6.QtWidgets import (
 import pyqtgraph as pg
 
 from bicentenario.errors import BicentenarioError
+from bicentenario.qt_view import palette
 from bicentenario.qt_view.chrome import Surface, action, heading, label_style
-from bicentenario.view import palette
 from bicentenario.view.color_scale import classify
 
 _METRICS = (
@@ -45,7 +45,7 @@ class FlowPlot(Surface):
         bar = QHBoxLayout()
         self.title = heading("Caudal por tubería")
         bar.addWidget(self.title, 1)
-        self.instant = label_style(QLabel(), color=palette.PRIMARY, bold=True)
+        self.instant = label_style(QLabel(), color=palette.ACCENT_INK, bold=True)
         bar.addWidget(self.instant)
         self.demand = QCheckBox("Demanda")
         self.demand.setChecked(True)
@@ -54,7 +54,7 @@ class FlowPlot(Surface):
         box.addLayout(bar)
         self.plot = plot_widget(bottom="Tiempo (min)", left="m³/s")
         self.plot.addLegend(offset=(8, 8), labelTextColor=palette.INK)
-        self.requested = self.plot.plot(pen=pg.mkPen(palette.UPSTREAM, width=2), name="Solicitado")
+        self.requested = self.plot.plot(pen=pg.mkPen(palette.ELECTRIC_BLUE, width=2), name="Solicitado")
         self.transported = self.plot.plot(pen=pg.mkPen(palette.PLOT_TRANSPORT, width=2), name="Transportado")
         self.capacity = pg.InfiniteLine(
             angle=0, pen=pg.mkPen(palette.PLOT_CAPACITY, width=1.8, style=Qt.PenStyle.DashLine),
@@ -63,7 +63,7 @@ class FlowPlot(Surface):
         self.plot.plot(pen=self.capacity.pen, name="Capacidad")
         self.cursor = pg.InfiniteLine(angle=90, pen=pg.mkPen(palette.MUTED, style=Qt.PenStyle.DotLine))
         self.plot.addItem(self.cursor, ignoreBounds=True)
-        self.requested_point = self._marker(palette.UPSTREAM)
+        self.requested_point = self._marker(palette.ELECTRIC_BLUE)
         self.transported_point = self._marker(palette.PLOT_TRANSPORT)
         self.plot.scene().sigMouseClicked.connect(self._choose_time)
         self.plot.setToolTip("Haz clic en un instante para consultarlo en toda la simulación.")
@@ -72,7 +72,7 @@ class FlowPlot(Surface):
         readings = QHBoxLayout()
         self.readings = {}
         for field, caption, color in (
-            ("requested", "Solicitado", palette.UPSTREAM),
+            ("requested", "Solicitado", palette.ACCENT_INK),
             ("transported", "Transportado", palette.PLOT_TRANSPORT),
             ("capacity", "Capacidad", palette.PLOT_CAPACITY),
         ):
@@ -180,7 +180,7 @@ class ComparisonPanel(Surface):
         self.metric_selector.setEnabled(False)
         self.metric_selector.currentIndexChanged.connect(self._render_bars)
         metrics.addWidget(self.metric_selector)
-        self.metric_detail = heading("", 11, palette.PRIMARY)
+        self.metric_detail = heading("", 11, palette.ACCENT_INK)
         metrics.addWidget(self.metric_detail, 1)
         layout.addLayout(metrics)
         axis = pg.AxisItem(orientation="bottom")
@@ -288,7 +288,7 @@ class ComparisonPanel(Surface):
                 return
             values = (getattr(result.volumes_a, field), getattr(result.volumes_b, field))
             self.metric_detail.setText(f"B − A {values[1] - values[0]:+,.2f} m³")
-        for x, value, color in zip((1, 2), values, (palette.UPSTREAM, palette.DOWNSTREAM)):
+        for x, value, color in zip((1, 2), values, (palette.ELECTRIC_BLUE, palette.CHARCOAL)):
             self.plot.addItem(pg.BarGraphItem(x=[x], height=[value], width=0.46, brush=color, pen=None))
             annotation = pg.TextItem(f"{value:,.2f} {unit}", color=palette.INK, anchor=(0.5, 1.1))
             annotation.setPos(x, value)

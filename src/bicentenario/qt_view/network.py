@@ -14,9 +14,9 @@ from PySide6.QtWidgets import (
     QGridLayout, QHBoxLayout, QLabel, QToolTip, QVBoxLayout, QWidget,
 )
 
+from bicentenario.qt_view import palette
 from bicentenario.qt_view.chrome import Surface, action, heading, label_style
-from bicentenario.view.color_scale import NO_DATA_COLOR, utilization_color
-from bicentenario.view import palette
+from bicentenario.view.color_scale import utilization_color
 
 
 @dataclass
@@ -115,7 +115,9 @@ class NetworkCanvas(QGraphicsView):
             halo = self.scene().addPath(line_path)
             halo.setZValue(-1)
             halo.hide()
-            pulse = self.scene().addEllipse(-3.8, -3.8, 7.6, 7.6, QPen(QColor(palette.HEADER)), QColor("white"))
+            pulse = self.scene().addEllipse(
+                -3.8, -3.8, 7.6, 7.6, QPen(QColor(palette.CHARCOAL)), QColor(palette.WHITE),
+            )
             pulse.setZValue(3)
             pulse.hide()
             length = line_path.length()
@@ -123,14 +125,14 @@ class NetworkCanvas(QGraphicsView):
             self._pipes[pipe.id] = PipeDrawing(
                 item, arrow, halo, pulse, tuple(points), a, b, pipe.qmax, length, center,
             )
-            self._paint_pipe(pipe.id, NO_DATA_COLOR)
+            self._paint_pipe(pipe.id, palette.IDLE_PIPE)
         for node, position in layout.items():
             xy = self._position(position)
-            pen = QPen(QColor(palette.SAPPHIRE), 1.7)
+            pen = QPen(QColor(palette.UPSTREAM), 1.7)
             if node in sinks:
-                circle = self.scene().addRect(-10, -10, 20, 20, pen, QColor(palette.HEADER))
+                circle = self.scene().addRect(-10, -10, 20, 20, pen, QColor(palette.CHARCOAL))
             else:
-                fill = palette.AQUA if node in sources else palette.WHITE
+                fill = palette.SOURCE_FILL if node in sources else palette.PANEL
                 circle = self.scene().addEllipse(-10, -10, 20, 20, pen, QColor(fill))
             circle.setPos(xy)
             circle.setZValue(4)
@@ -165,7 +167,7 @@ class NetworkCanvas(QGraphicsView):
         self._selected = pipe_id
         for identifier, drawing in self._pipes.items():
             if identifier == pipe_id:
-                color, style, width = palette.HEADER, Qt.PenStyle.SolidLine, 8
+                color, style, width = palette.CHARCOAL, Qt.PenStyle.SolidLine, 8
             elif identifier in upstream:
                 color, style, width = palette.UPSTREAM, Qt.PenStyle.DashLine, 7
             elif identifier in downstream:
@@ -200,7 +202,7 @@ class NetworkCanvas(QGraphicsView):
                             metrics.height() + 5)
         painter.setFont(font)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(palette.HEADER))
+        painter.setBrush(QColor(palette.CHARCOAL))
         painter.drawRoundedRect(background, 4, 4)
         painter.setPen(QColor(palette.WHITE))
         painter.drawText(background, Qt.AlignmentFlag.AlignCenter, self._selected)
@@ -333,7 +335,7 @@ class NetworkCanvas(QGraphicsView):
 
     def drawBackground(self, painter, rect):
         painter.fillRect(rect, QColor(palette.SHEET))
-        painter.setPen(QPen(QColor(palette.GRID_MINOR), 0))
+        painter.setPen(QPen(QColor(palette.GRID), 0))
         if self.transform().m11() >= 0.22:
             for x in range(int(rect.left()) // 26 * 26, int(rect.right()) + 1, 26):
                 painter.drawLine(QPointF(x, rect.top()), QPointF(x, rect.bottom()))
@@ -367,9 +369,11 @@ class MiniMap(QGraphicsView):
         entire_map, mask = QPainterPath(), QPainterPath()
         entire_map.addRect(self.sceneRect())
         mask.addRect(selection)
-        painter.fillPath(entire_map.subtracted(mask), QColor(20, 43, 64, 32))
+        shade = QColor(palette.CHARCOAL)
+        shade.setAlpha(32)
+        painter.fillPath(entire_map.subtracted(mask), shade)
         painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.setPen(QPen(QColor(palette.SAPPHIRE), 0))
+        painter.setPen(QPen(QColor(palette.ELECTRIC_BLUE), 0))
         painter.drawRect(selection)
 
     def _pan_main(self, event):

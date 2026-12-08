@@ -21,11 +21,11 @@ from bicentenario.errors import BicentenarioError, InputValidationError
 from bicentenario.io.records import Severity
 from bicentenario.io.validators import validate_simulation_params
 from bicentenario.model.algorithms.critical_pipes import critical_pipes
-from bicentenario.qt_view.chrome import NavigationButton, Surface, action as _button, heading, label_style
+from bicentenario.qt_view import palette as p
+from bicentenario.qt_view.chrome import DesktopStyle, NavigationButton, Surface, action as _button, heading, label_style
 from bicentenario.qt_view.network import NetworkPanel
 from bicentenario.qt_view.plots import ComparisonPanel, FlowPlot
-from bicentenario.view import palette as p
-from bicentenario.view.color_scale import LEVELS, NO_DATA_COLOR
+from bicentenario.view.color_scale import LEVELS
 
 
 def _card():
@@ -80,12 +80,12 @@ class SewerWindow(QMainWindow):
         shell.setContentsMargins(0, 0, 0, 0)
         shell.setSpacing(0)
 
-        rail = Surface(background=p.HEADER, border=None, radius=0)
+        rail = Surface(background=p.CHARCOAL, border=None, radius=0)
         rail.setFixedWidth(166)
         navigation = QVBoxLayout(rail)
         navigation.setContentsMargins(12, 19, 12, 15)
         navigation.setSpacing(8)
-        navigation.addWidget(heading("Ciudad\nBicentenario", 16, p.WHITE))
+        navigation.addWidget(heading("Ciudad\nBicentenario", 16, p.SAND))
         navigation.addSpacing(13)
         self.nav_group = QButtonGroup(self)
         self.nav_buttons = {}
@@ -96,7 +96,7 @@ class SewerWindow(QMainWindow):
             self.nav_buttons[name] = button
             navigation.addWidget(button)
         navigation.addStretch()
-        self.network_stats = label_style(QLabel("Sin datos cargados"), color=p.HEADER_MUTED)
+        self.network_stats = label_style(QLabel("Sin datos cargados"), color=p.SAND)
         self.network_stats.setWordWrap(True)
         navigation.addWidget(self.network_stats)
         shell.addWidget(rail)
@@ -299,7 +299,7 @@ class SewerWindow(QMainWindow):
         self.slider.setToolTip("Seleccionar un instante de la simulación")
         self.slider.valueChanged.connect(self._seek)
         row.addWidget(self.slider, 1)
-        self.clock = heading("0 min", 12, p.PRIMARY)
+        self.clock = heading("0 min", 12, p.ACCENT_INK)
         self.clock.setMinimumWidth(186)
         self.clock.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         row.addWidget(self.clock)
@@ -311,7 +311,7 @@ class SewerWindow(QMainWindow):
         grid.setContentsMargins(2, 4, 2, 0)
         grid.addWidget(QLabel("Demanda vs. capacidad"), 0, 0, 1, 3)
         levels = [(level.color, level.range_text, level.description) for level in LEVELS]
-        levels.append((NO_DATA_COLOR, "—", "Sin simulación"))
+        levels.append((p.IDLE_PIPE, "—", "Sin simulación"))
         for index, (color, bounds, label) in enumerate(levels, start=1):
             chip = Surface(background=color, border=None, radius=3)
             chip.setFixedSize(12, 12)
@@ -560,15 +560,16 @@ class SewerWindow(QMainWindow):
 
 
 def configure_application(application: QApplication) -> None:
-    application.setStyle("Fusion")
+    application.setStyle(DesktopStyle())
     application.setFont(QFont(p.FONT_FAMILY, 10))
     theme = QPalette()
     for role, color in (
-        (QPalette.ColorRole.Window, p.WORKSPACE), (QPalette.ColorRole.WindowText, p.INK),
-        (QPalette.ColorRole.Text, p.INK), (QPalette.ColorRole.Base, p.WHITE),
-        (QPalette.ColorRole.AlternateBase, p.ALTER_ROW), (QPalette.ColorRole.Button, p.SHEET),
+        (QPalette.ColorRole.Window, p.SAND), (QPalette.ColorRole.WindowText, p.INK),
+        (QPalette.ColorRole.Text, p.INK), (QPalette.ColorRole.Base, p.PANEL),
+        (QPalette.ColorRole.AlternateBase, p.ALTERNATE_ROW), (QPalette.ColorRole.Button, p.SHEET),
         (QPalette.ColorRole.ButtonText, p.INK), (QPalette.ColorRole.PlaceholderText, p.MUTED),
-        (QPalette.ColorRole.Highlight, p.SAPPHIRE), (QPalette.ColorRole.HighlightedText, p.WHITE),
+        (QPalette.ColorRole.Accent, p.ELECTRIC_BLUE),
+        (QPalette.ColorRole.Highlight, p.ACCENT_INK), (QPalette.ColorRole.HighlightedText, p.WHITE),
         (QPalette.ColorRole.ToolTipBase, p.SHEET), (QPalette.ColorRole.ToolTipText, p.INK),
         (QPalette.ColorRole.Link, p.UPSTREAM),
     ):
