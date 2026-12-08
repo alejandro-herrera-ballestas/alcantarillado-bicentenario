@@ -167,7 +167,7 @@ class ComparisonPanel(Surface):
         row.addWidget(self.scenario_a, 1)
         row.addWidget(QLabel("Escenario B"))
         row.addWidget(self.scenario_b, 1)
-        self.execute = action("Comparar", self.compare, primary=True)
+        self.execute = action("Comparar", self.compare, primary=True, icon="chart-bar")
         row.addWidget(self.execute)
         layout.addLayout(row)
         self.summary = label_style(QLabel(), color=palette.MUTED)

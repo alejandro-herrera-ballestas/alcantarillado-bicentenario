@@ -1,10 +1,31 @@
 """Componentes visuales del panel hechos con widgets y pintura de Qt."""
 
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt
+from PySide6.QtCore import QPointF, QRect, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPalette, QPen
 from PySide6.QtWidgets import QFrame, QLabel, QProxyStyle, QPushButton, QStyle
 
 from bicentenario.qt_view import palette as p
+
+try:
+    import qtawesome
+except ModuleNotFoundError:
+    qtawesome = None
+
+
+def _paint_button_label(painter, bounds, text, icon, color, *, centered=False):
+    painter.setPen(QColor(color))
+    if icon is not None:
+        icon_size, gap = 15, 7
+        x = bounds.left()
+        if centered:
+            content_width = icon_size + gap + painter.fontMetrics().horizontalAdvance(text)
+            x = round(bounds.center().x() - content_width / 2)
+        icon_rect = QRect(round(x), round(bounds.center().y() - icon_size / 2), icon_size, icon_size)
+        qtawesome.icon(f"mdi6.{icon}", color=color).paint(painter, icon_rect)
+        bounds.setLeft(x + icon_size + gap)
+        centered = False
+    alignment = Qt.AlignmentFlag.AlignCenter if centered else Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft
+    painter.drawText(bounds, alignment, text)
 
 
 class DesktopStyle(QProxyStyle):
@@ -84,15 +105,17 @@ def heading(text, size=12, color=p.INK) -> QLabel:
 
 
 class ActionButton(QPushButton):
-    def __init__(self, text, *, primary=False):
+    def __init__(self, text, *, primary=False, icon=None):
         super().__init__(text)
         self._primary = primary
+        self._glyph = icon if qtawesome is not None else None
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setAttribute(Qt.WidgetAttribute.WA_Hover)
 
     def sizeHint(self):
         metrics = self.fontMetrics()
-        return QSize(max(31, metrics.horizontalAdvance(self.text()) + 22), max(30, metrics.height() + 12))
+        gutter = 44 if self._glyph else 22
+        return QSize(max(31, metrics.horizontalAdvance(self.text()) + gutter), max(30, metrics.height() + 12))
 
     minimumSizeHint = sizeHint
 
@@ -116,20 +139,20 @@ class ActionButton(QPushButton):
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.setPen(QPen(QColor(focus_color), 1, Qt.PenStyle.DashLine))
             painter.drawRoundedRect(rect.adjusted(3, 3, -3, -3), 4, 4)
-        painter.setPen(QColor(foreground))
         painter.setFont(self.font())
-        painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, self.text())
+        _paint_button_label(painter, rect, self.text(), self._glyph, foreground, centered=True)
 
 
-def action(label, callback, *, primary=False) -> QPushButton:
-    button = ActionButton(label, primary=primary)
+def action(label, callback, *, primary=False, icon=None) -> QPushButton:
+    button = ActionButton(label, primary=primary, icon=icon)
     button.clicked.connect(callback)
     return button
 
 
 class NavigationButton(QPushButton):
-    def __init__(self, text):
+    def __init__(self, text, icon=None):
         super().__init__(text)
+        self._glyph = icon if qtawesome is not None else None
         self.setCheckable(True)
         self.setMinimumHeight(39)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -148,9 +171,8 @@ class NavigationButton(QPushButton):
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.setPen(QPen(QColor(p.WHITE if selected else p.SAND), 1, Qt.PenStyle.DashLine))
             painter.drawRoundedRect(bounds.adjusted(2, 2, -2, -2), 5, 5)
-        painter.setPen(QColor(p.WHITE if selected else p.SAND))
         font = self.font()
         font.setBold(selected)
         painter.setFont(font)
-        painter.drawText(bounds.adjusted(13, 0, -8, 0),
-                         Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, self.text())
+        foreground = p.WHITE if selected else p.SAND
+        _paint_button_label(painter, bounds.adjusted(13, 0, -8, 0), self.text(), self._glyph, foreground)

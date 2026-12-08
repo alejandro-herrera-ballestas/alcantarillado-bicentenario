@@ -154,9 +154,20 @@ def test_qt_graph_selection_zoom_and_minimap(window, qt_app):
     assert all(canvas._pipes[pipe_id].halo.pen().style() == Qt.PenStyle.DotLine for pipe_id in below)
 
     window.network.center_button.click()
-    qt_app.processEvents()
-    assert canvas.transform().m11() > canvas.fit_scale
+    assert canvas.camera.state() == canvas.camera.State.Running
+    canvas.camera.setCurrentTime(canvas.camera.duration() // 2)
+    assert canvas.fit_scale < canvas.transform().m11() < canvas.fit_scale * 1.65
+    canvas.camera.setCurrentTime(canvas.camera.duration())
+    assert canvas.camera.state() == canvas.camera.State.Stopped
+    assert canvas.transform().m11() == pytest.approx(canvas.fit_scale * 1.65)
     assert canvas.viewport().rect().contains(canvas.mapFromScene(drawing.center))
+
+    canvas.fit_animated()
+    canvas.camera.setCurrentTime(canvas.camera.duration())
+    assert canvas.transform().m11() == canvas.fit_scale
+    window.network.center_button.click()
+    canvas.change_zoom(1.25)
+    assert canvas.camera.state() == canvas.camera.State.Stopped
 
     canvas.change_zoom(2.3)
     anchor = canvas.viewport().rect().center() + QPoint(20, 15)
@@ -178,6 +189,82 @@ def test_qt_graph_selection_zoom_and_minimap(window, qt_app):
     assert canvas.mapToScene(canvas.viewport().rect().center()) == center
 
 
+def test_crossings_leave_the_top_pipe_and_junctions_continuous(qt_app):
+    from PySide6.QtCore import QPointF, QRectF
+    from PySide6.QtGui import QPainterPath
+    from bicentenario.qt_view.crossings import path_segments, separate_crossings
+
+    def line(x1, y1, x2, y2):
+        path = QPainterPath(QPointF(x1, y1))
+        path.lineTo(x2, y2)
+        return path
+
+    routes = {
+        "horizontal": line(0, 50, 100, 50),
+        "vertical": line(50, 0, 50, 100),
+        "at_node": line(100, 50, 100, 100),
+    }
+    clipped = separate_crossings(routes)
+    assert set(clipped) == {"vertical"}
+    upper, lower = path_segments(clipped["vertical"])
+    assert upper.p1() == QPointF(50, 0)
+    assert upper.p2().y() == pytest.approx(44)
+    assert lower.p1().y() == pytest.approx(56)
+    assert lower.p2() == QPointF(50, 100)
+    assert clipped["vertical"].boundingRect() == QRectF(50, 0, 0, 100)
+
+
+def test_peak_map_seeks_to_a_pipe_peak_and_keeps_the_report_at_the_current_minute(window, qt_app):
+    from PySide6.QtCore import QRectF, Qt
+    from PySide6.QtGui import QColor, QImage, QPainter
+    from PySide6.QtTest import QTest
+    from bicentenario.qt_view import palette
+    from bicentenario.view.color_scale import utilization_color
+
+    network = window.network
+    canvas = network.canvas
+    assert not network.view_mode.isEnabled()
+    assert any(drawing.line.path() != drawing.route for drawing in canvas._pipes.values())
+    window.duration.setText("120")
+    window.start.click()
+    network.flow.setChecked(True)
+    network.view_mode.setCurrentIndex(network.view_mode.findData(True))
+    qt_app.processEvents()
+    assert canvas.showing_peaks
+    assert "15" in network.view_note.text()
+    assert not network.flow.isEnabled() and not canvas.timer.isActive()
+    assert canvas._colors["P25"] == utilization_color(window._peak_index["P25"].max_utilization_pct)
+    assert canvas._colors["P34"] == palette.PEAK_CONTEXT_PIPE
+
+    point = canvas.mapFromScene(canvas._pipes["P25"].center)
+    QTest.mouseClick(canvas.viewport(), Qt.MouseButton.LeftButton, pos=point)
+    assert window.selected == "P25"
+    assert window.playback.step == window.slider.value() == window.series.cursor.value() == 51
+    assert window.inspect_values["time"].text() == "51 min"
+    assert canvas.showing_peaks
+    window.slider.setValue(0)
+    assert canvas._colors["P25"] != utilization_color(canvas._frame.pipes["P25"].utilization_pct)
+
+    def report_map():
+        image = QImage(560, 245, QImage.Format.Format_RGB32)
+        image.fill(QColor(palette.SHEET))
+        painter = QPainter(image)
+        try:
+            canvas.render_map(painter, QRectF(image.rect()))
+        finally:
+            painter.end()
+        return image
+
+    from_peak_view = report_map()
+    assert canvas.showing_peaks and canvas._colors["P34"] == palette.PEAK_CONTEXT_PIPE
+    network.view_mode.setCurrentIndex(network.view_mode.findData(False))
+    assert network.flow.isEnabled()
+    assert canvas._colors["P25"] == utilization_color(canvas._frame.pipes["P25"].utilization_pct)
+    assert report_map() == from_peak_view
+    window.load_data(DATA)
+    assert not canvas.showing_peaks and not network.view_mode.isEnabled()
+
+
 def test_qt_pages_keep_the_same_simulation_and_export(window, tmp_path, monkeypatch):
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
@@ -187,6 +274,7 @@ def test_qt_pages_keep_the_same_simulation_and_export(window, tmp_path, monkeypa
     window.nav_buttons["reports"].click()
     assert window.pages.currentWidget() is window.reports_page
     assert not window.report_button.isEnabled()
+    assert not window.pdf_button.isEnabled()
     window.nav_buttons["simulation"].click()
     window.duration.setText("120")
     window.start.click()
@@ -243,6 +331,16 @@ def test_qt_pages_keep_the_same_simulation_and_export(window, tmp_path, monkeypa
     volumes = {indicator: (float(a), float(b)) for indicator, _, a, b, _ in values}
     assert volumes["descargado_m3"] == pytest.approx((result.volumes_a.discharged_m3, result.volumes_b.discharged_m3))
     assert volumes["retenido_en_pozos_m3"] == pytest.approx((result.volumes_a.stored_m3, result.volumes_b.stored_m3))
+
+    previous_files = {file.name: file.read_bytes() for file in folder.iterdir()}
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_: (str(tmp_path / "informe"), "PDF (*.pdf)"))
+    assert window.pdf_button.isEnabled()
+    window.pdf_button.click()
+    pdf = tmp_path / "informe.pdf"
+    assert pdf.read_bytes().startswith(b"%PDF-")
+    assert str(pdf) in window.report_destination.text()
+    assert {file.name: file.read_bytes() for file in folder.iterdir()} == previous_files
+
     window.nav_buttons["simulation"].click()
     assert window.pages.currentWidget() is window.simulation_page
     assert window.selected == "P25" and window.series.cursor.value() == 51

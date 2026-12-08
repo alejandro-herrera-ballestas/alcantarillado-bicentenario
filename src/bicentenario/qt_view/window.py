@@ -24,6 +24,7 @@ from bicentenario.model.algorithms.critical_pipes import critical_pipes
 from bicentenario.qt_view import palette as p
 from bicentenario.qt_view.chrome import DesktopStyle, NavigationButton, Surface, action as _button, heading, label_style
 from bicentenario.qt_view.network import NetworkPanel
+from bicentenario.qt_view.pdf_report import save_pdf
 from bicentenario.qt_view.plots import ComparisonPanel, FlowPlot
 from bicentenario.view.color_scale import LEVELS
 
@@ -89,8 +90,12 @@ class SewerWindow(QMainWindow):
         navigation.addSpacing(13)
         self.nav_group = QButtonGroup(self)
         self.nav_buttons = {}
-        for name, title in (("simulation", "Simulación"), ("comparison", "Comparación"), ("reports", "Reportes")):
-            button = NavigationButton(title)
+        for name, title, icon in (
+            ("simulation", "Simulación", "access-point-network"),
+            ("comparison", "Comparación", "chart-bar"),
+            ("reports", "Reportes", "file-document-outline"),
+        ):
+            button = NavigationButton(title, icon)
             button.clicked.connect(lambda _checked=False, page=name: self._show_page(page))
             self.nav_group.addButton(button)
             self.nav_buttons[name] = button
@@ -111,9 +116,9 @@ class SewerWindow(QMainWindow):
         self.page_title = heading("Red de alcantarillado", 17)
         toolbar.addWidget(self.page_title)
         toolbar.addStretch()
-        toolbar.addWidget(_button("Abrir Excel…", self._open_excel))
-        toolbar.addWidget(_button("Abrir CSV…", self._open_csv))
-        self.warnings = _button("Avisos", self._show_warnings)
+        toolbar.addWidget(_button("Abrir Excel…", self._open_excel, icon="file-excel-outline"))
+        toolbar.addWidget(_button("Abrir CSV…", self._open_csv, icon="folder-open-outline"))
+        self.warnings = _button("Avisos", self._show_warnings, icon="alert-circle-outline")
         toolbar.addWidget(self.warnings)
         self.search_box = QWidget()
         search_layout = QHBoxLayout(self.search_box)
@@ -124,7 +129,7 @@ class SewerWindow(QMainWindow):
         self.search_shortcut = QShortcut(QKeySequence("Ctrl+F"), self)
         self.search_shortcut.activated.connect(self._focus_search)
         search_layout.addWidget(self.search)
-        search_layout.addWidget(_button("Buscar", lambda: self._safe(self._search), primary=True))
+        search_layout.addWidget(_button("Buscar", lambda: self._safe(self._search), primary=True, icon="magnify"))
         toolbar.addWidget(self.search_box)
         work.addLayout(toolbar)
 
@@ -143,7 +148,7 @@ class SewerWindow(QMainWindow):
         body = QSplitter(Qt.Orientation.Horizontal)
         study = QSplitter(Qt.Orientation.Vertical)
         self.network = NetworkPanel()
-        self.network.canvas.pipe_selected.connect(self._select)
+        self.network.canvas.pipe_selected.connect(self._select_on_map)
         self.network.connections.toggled.connect(self._show_routes)
         self.network.flow.toggled.connect(self._update_animation)
         network_area = QWidget()
@@ -162,7 +167,7 @@ class SewerWindow(QMainWindow):
         self.only_overloaded = QCheckBox("Solo sobrecargas")
         self.only_overloaded.toggled.connect(self._fill_ranking)
         rank_head.addWidget(self.only_overloaded)
-        self.peak_button = _button("Ir al pico", self._go_to_peak)
+        self.peak_button = _button("Ir al pico", self._go_to_peak, icon="chart-line")
         rank_head.addWidget(self.peak_button)
         rank_layout.addLayout(rank_head)
         self.table = QTableWidget(0, 4)
@@ -231,8 +236,15 @@ class SewerWindow(QMainWindow):
         self.report_summary = label_style(QLabel(), color=p.MUTED)
         self.report_summary.setWordWrap(True)
         card_layout.addWidget(self.report_summary)
-        self.report_button = _button("Exportar reporte…", lambda: self._safe(self._export), primary=True)
-        card_layout.addWidget(self.report_button, 0, Qt.AlignmentFlag.AlignLeft)
+        actions = QHBoxLayout()
+        self.report_button = _button(
+            "Exportar TXT y CSV…", lambda: self._safe(self._export), primary=True, icon="download",
+        )
+        self.pdf_button = _button("Exportar PDF…", lambda: self._safe(self._export_pdf), icon="file-pdf-box")
+        actions.addWidget(self.report_button)
+        actions.addWidget(self.pdf_button)
+        actions.addStretch()
+        card_layout.addLayout(actions)
         self.report_destination = label_style(QLabel(), color=p.MUTED)
         self.report_destination.setWordWrap(True)
         self.report_destination.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -245,6 +257,7 @@ class SewerWindow(QMainWindow):
             "Reporte en texto con los picos de utilización y el balance de agua.",
             "Resumen, tuberías críticas e historial de caudales en CSV.",
             "Comparación de utilización y volúmenes cuando corresponde al escenario exportado.",
+            "PDF opcional con el mapa del instante seleccionado, los mayores picos y el balance de masa.",
         ):
             detail = QLabel(description)
             detail.setWordWrap(True)
@@ -281,7 +294,7 @@ class SewerWindow(QMainWindow):
         form.addRow("Duración (min)", self.duration)
         form.addRow("Intervalo (min)", self.interval)
         layout.addLayout(form)
-        self.start = _button("Iniciar", lambda: self._safe(self._start), primary=True)
+        self.start = _button("Iniciar", lambda: self._safe(self._start), primary=True, icon="play")
         layout.addWidget(self.start)
         return box
 
@@ -289,9 +302,9 @@ class SewerWindow(QMainWindow):
         timeline = Surface()
         row = QHBoxLayout(timeline)
         row.setContentsMargins(9, 5, 9, 5)
-        self.pause = _button("Pausar", self.playback.pause)
-        self.resume = _button("Reanudar", self.playback.resume)
-        self.reset = _button("Reiniciar", self.playback.reset)
+        self.pause = _button("Pausar", self.playback.pause, icon="pause")
+        self.resume = _button("Reanudar", self.playback.resume, icon="play")
+        self.reset = _button("Reiniciar", self.playback.reset, icon="restart")
         for button in (self.pause, self.resume, self.reset):
             row.addWidget(button)
         self.slider = QSlider(Qt.Orientation.Horizontal)
@@ -317,7 +330,9 @@ class SewerWindow(QMainWindow):
             chip.setFixedSize(12, 12)
             grid.addWidget(chip, index, 0)
             grid.addWidget(QLabel(bounds), index, 1)
-            grid.addWidget(QLabel(label), index, 2)
+            description = QLabel(label)
+            description.setWordWrap(True)
+            grid.addWidget(description, index, 2)
         grid.setColumnStretch(2, 1)
         return legend
 
@@ -346,6 +361,7 @@ class SewerWindow(QMainWindow):
         self._peak_index.clear()
         self.scenario.clear()
         self.network.canvas.set_network({}, [], (), ())
+        self.network.set_peaks((), None)
         self.network_stats.setText("Sin datos cargados")
         self.summary.setText("Ejecuta un escenario para ver los resultados.")
         self.clock.setText("0 min")
@@ -393,6 +409,7 @@ class SewerWindow(QMainWindow):
         self.series.set_series(self.history, self.app.pipe(self.selected))
         self._fill_ranking()
         self.playback.load(self.history)
+        self.network.set_peaks(self._peaks, self.history)
         self.playback.start()
 
     def _show_frame(self, step, frame):
@@ -429,6 +446,7 @@ class SewerWindow(QMainWindow):
     def _refresh_report(self):
         run = self.app.last_run
         self.report_button.setEnabled(run is not None)
+        self.pdf_button.setEnabled(run is not None)
         if run is None:
             self.report_summary.setText("Ejecuta un escenario desde Simulación para habilitar la exportación.")
         else:
@@ -466,7 +484,14 @@ class SewerWindow(QMainWindow):
     def _search(self):
         pipe_id = self.app.find_pipe(self.search.text())
         self._select(pipe_id)
-        self._show_routes(reveal=True)
+        self.network.canvas.center_selection()
+
+    def _select_on_map(self, pipe_id):
+        self._select(pipe_id)
+        if pipe_id is not None and self.network.canvas.showing_peaks:
+            row = self._peak_index.get(pipe_id)
+            if row is not None:
+                self._seek(row.peak_step)
 
     def _show_routes(self, _checked=None, *, reveal=False):
         upstream, downstream = set(), set()
@@ -532,8 +557,8 @@ class SewerWindow(QMainWindow):
     def _go_to_peak(self):
         row = self._peak_index.get(self.selected)
         if row is not None:
-            self._show_routes(reveal=True)
             self._seek(row.peak_step)
+            self.network.canvas.center_selection()
 
     def _seek_time(self, time):
         if self.app.last_run is not None:
@@ -553,8 +578,30 @@ class SewerWindow(QMainWindow):
             self.report_destination.setText(message)
             self.statusBar().showMessage(message)
 
+    def _export_pdf(self):
+        run = self.app.last_run
+        if run is None or self.frame is None:
+            return
+        filename, _ = QFileDialog.getSaveFileName(
+            self, "Guardar informe PDF", "informe_bicentenario.pdf", "PDF (*.pdf)",
+        )
+        if not filename:
+            return
+        path = Path(filename)
+        if path.suffix.lower() != ".pdf":
+            path = path.with_name(f"{path.name}.pdf")
+            if path.exists() and QMessageBox.question(
+                self, "Confirmar reemplazo", f"Ya existe «{path.name}». ¿Quieres reemplazarlo?",
+            ) != QMessageBox.StandardButton.Yes:
+                return
+        save_pdf(path, run=run, graph=self.app.graph, peaks=self._peaks, canvas=self.network.canvas, frame=self.frame)
+        message = f"PDF guardado en {path}"
+        self.report_destination.setText(message)
+        self.statusBar().showMessage(message)
+
     def closeEvent(self, event):
         self.playback.dispose()
+        self.network.canvas.camera.stop()
         self.network.canvas.timer.stop()
         super().closeEvent(event)
 
