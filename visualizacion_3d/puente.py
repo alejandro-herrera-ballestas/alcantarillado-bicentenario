@@ -55,6 +55,7 @@ def run_history(app, scenario, params):
         frames.append({"time_min": snapshot.time_min, "pipes": pipes, "nodes": nodes})
     return {
         "scenario": asdict(app.last_run.scenario),
+        "discharge_peak": asdict(app.last_discharge_peak()),
         "frames": frames,
     }
 
@@ -64,6 +65,20 @@ def execute(args):
     app.load(args.dataset).raise_if_errors()
     if args.action == "load":
         return network(app)
+    if args.action == "max-flow-intervention":
+        result = app.max_flow_with_capacity(args.pipe, args.capacity)
+        return {"total_m3_s": result.total_m3_s, "cut_ids": result.min_cut_pipe_ids}
+    if args.action == "max-flow":
+        result = app.calculate_max_flow()
+        cut = set(result.min_cut_pipe_ids)
+        return {
+            "total_m3_s": result.total_m3_s,
+            "rows": [
+                {"id": pipe.id, "flow_m3_s": result.pipe_flows_m3_s[pipe.id],
+                 "in_cut": pipe.id in cut}
+                for pipe in app.graph.pipes()
+            ],
+        }
     params = validate_simulation_params(args.duration, args.interval)
     if args.action == "compare":
         result = app.compare_scenarios(args.scenario, args.other, params)
@@ -81,7 +96,7 @@ def execute(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("load", "run", "compare", "report"))
+    parser.add_argument("action", choices=("load", "run", "compare", "report", "max-flow", "max-flow-intervention"))
     parser.add_argument("--dataset", default=str(ROOT / "data/DataSetBicentenario.xlsx"))
     parser.add_argument("--scenario", default="2")
     parser.add_argument("--other", default="5")
@@ -90,6 +105,8 @@ def main():
     parser.add_argument("--output-folder")
     parser.add_argument("--compare-a")
     parser.add_argument("--compare-b")
+    parser.add_argument("--pipe", default="")
+    parser.add_argument("--capacity", default="")
     try:
         result = execute(parser.parse_args())
         print(json.dumps(result, ensure_ascii=True, allow_nan=False))

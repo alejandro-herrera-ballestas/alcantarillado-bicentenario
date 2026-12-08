@@ -15,9 +15,10 @@ from bicentenario.errors import InputValidationError, InvalidStateError
 from bicentenario.io.loader import load_and_validate
 from bicentenario.io.records import RawDataset, ScenarioRecord, ValidationReport
 from bicentenario.io.report_writer import write_csv_report, write_report
-from bicentenario.io.validators import SimulationParams
+from bicentenario.io.validators import SimulationParams, parse_positive_number
 from bicentenario.model.algorithms.critical_pipes import critical_pipes
 from bicentenario.model.algorithms.mass_balance import mass_balance
+from bicentenario.model.algorithms.max_flow import MaxFlowResult, max_flow
 from bicentenario.model.algorithms.scenario_comparison import (
     ScenarioComparison,
     compare_scenarios as compare_histories,
@@ -53,6 +54,13 @@ class SimulationRun:
 
 
 @dataclass(frozen=True)
+class DischargePeak:
+    scenario_id: str
+    time_min: float
+    flow_m3_s: float
+
+
+@dataclass(frozen=True)
 class ComparisonRun:
     """La última comparación entre dos escenarios."""
 
@@ -66,7 +74,7 @@ class AppController:
     def __init__(self):
         self.dataset: RawDataset | None = None
         self.report: ValidationReport | None = None
-        self.graph: DirectedGraph | None = None                       # grafo propio (Persona A)
+        self.graph: DirectedGraph | None = None
         self.layout: dict[str, tuple[float, float]] = {}
         self.paths: dict[tuple[str, str], list[tuple[float, float]]] = {}   # puntos de tuberías largas
         self.last_run: SimulationRun | None = None
@@ -76,7 +84,6 @@ class AppController:
     def loaded(self) -> bool:
         return self.dataset is not None
 
-    # ================================================================== datos
     def load(self, path: str | Path) -> ValidationReport:
         """Carga y valida el archivo (o carpeta de CSV) y construye el grafo.
 
@@ -98,6 +105,27 @@ class AppController:
         self.layout, self.paths = layered_layout(
             dataset.node_ids(), [(p.from_node, p.to_node) for p in dataset.pipes])
         return report
+
+    def calculate_max_flow(self) -> MaxFlowResult:
+        if self.graph is None:
+            raise InvalidStateError("Primero cargue una red para calcular su flujo máximo.")
+        return max_flow(self.graph)
+
+    def max_flow_with_capacity(self, pipe_id: str, capacity: str) -> MaxFlowResult:
+        if self.graph is None:
+            raise InvalidStateError("Primero cargue una red para probar una intervención.")
+        pipe = find_pipe_in_graph(self.graph, pipe_id)
+        new_capacity = parse_positive_number(capacity, "La capacidad de prueba")
+        return max_flow(self.graph, capacities={pipe.id: new_capacity})
+
+    def last_discharge_peak(self) -> DischargePeak | None:
+        run = self.last_run
+        if run is None:
+            return None
+        # Los snapshots guardan el volumen total descargado durante cada paso.
+        peak = max(run.history, key=lambda frame: frame.discharged_m3)
+        return DischargePeak(run.scenario.id, peak.time_min,
+                             peak.discharged_m3 / (run.params.step_min * 60))
 
     def _require_loaded(self) -> RawDataset:
         if self.dataset is None:
@@ -140,7 +168,6 @@ class AppController:
             raise InputValidationError(f"No existe el escenario '{scenario_id}'.")
         return found
 
-    # ============================================================= simulación
     def _simulate(self, scenario: ScenarioRecord, params: SimulationParams, on_step=None):
         return Simulator(self._require_loaded(), params, graph=self.graph).run(scenario.id, on_step=on_step)
 
@@ -157,7 +184,6 @@ class AppController:
         self.last_run = SimulationRun(scenario, params, history)
         return history
 
-    # ============================================================ comparación
     @staticmethod
     def _scenario_name(scenario: ScenarioRecord) -> str:
         return f"Escenario {scenario.id} ({scenario.intensity_mm_h:g} mm/h)"
@@ -190,7 +216,6 @@ class AppController:
             return None
         return cmp_.result if run.scenario.id in (cmp_.scenario_a.id, cmp_.scenario_b.id) else None
 
-    # =============================================================== reporte
     def export_report(self, folder: str | Path) -> tuple[Path, list[Path]]:
         """Guarda el reporte de la última simulación (RF12) y devuelve ``(carpeta, archivos)``.
 

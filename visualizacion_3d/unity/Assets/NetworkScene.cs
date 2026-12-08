@@ -32,6 +32,8 @@ internal sealed class NetworkScene
     private readonly List<Mesh> meshes = new List<Mesh>();
     private readonly ParticleSystem rain;
     private readonly GameObject surface;
+    private GameObject cutOverlay;
+    private Material cutMaterial;
     internal readonly GameObject Root;
 
     internal NetworkScene(NetworkData data)
@@ -100,6 +102,7 @@ internal sealed class NetworkScene
     {
         UnityEngine.Object.Destroy(Root);
         UnityEngine.Object.Destroy(surfaceGrain);
+        if (cutMaterial) UnityEngine.Object.Destroy(cutMaterial);
         foreach (Mesh mesh in meshes) UnityEngine.Object.Destroy(mesh);
         foreach (Material material in new[] { concrete, stone, iron, clay, water, runoff, drops })
             UnityEngine.Object.Destroy(material);
@@ -331,6 +334,32 @@ internal sealed class NetworkScene
     }
 
     internal void ShowSurface(bool visible) { surface.SetActive(visible); }
+
+    internal void ShowMinCut(IEnumerable<PipeData> cut, bool visible)
+    {
+        if (visible && !cutOverlay)
+        {
+            cutOverlay = Part("Corte mínimo");
+            cutMaterial = new Material(Shader.Find("Unlit/Color")) {
+                color = new Color(.75f, .56f, 1f)
+            };
+            foreach (PipeData pipe in cut)
+            {
+                var trace = Part("Corte · " + pipe.id, cutOverlay.transform).AddComponent<LineRenderer>();
+                trace.sharedMaterial = cutMaterial;
+                trace.widthMultiplier = .23f;
+                trace.numCapVertices = trace.numCornerVertices = 4;
+                trace.shadowCastingMode = ShadowCastingMode.Off;
+                trace.positionCount = pipe.points.Length;
+                for (int i = 0; i < pipe.points.Length; ++i)
+                {
+                    Vector3 p = pipe.points[i].Vector;
+                    trace.SetPosition(i, new Vector3(p.x, .20f, p.z));
+                }
+            }
+        }
+        if (cutOverlay) cutOverlay.SetActive(visible);
+    }
     internal void Weather(float intensity, bool moving)
     {
         Rate(rain, intensity * 24);

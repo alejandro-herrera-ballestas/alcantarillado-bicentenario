@@ -175,7 +175,7 @@ class FlowPlot(Surface):
 
 
 class ComparisonPanel(Surface):
-    def __init__(self, compare, read_params):
+    def __init__(self, compare, read_params, show_max_flow):
         super().__init__()
         self._compare = compare
         self._read_params = read_params
@@ -191,6 +191,9 @@ class ComparisonPanel(Surface):
         row.addWidget(self.scenario_b, 1)
         self.execute = action("Comparar", self.compare, primary=True, icon="chart-bar")
         row.addWidget(self.execute)
+        self.max_flow = action("Flujo máximo…", show_max_flow)
+        self.max_flow.setEnabled(False)
+        row.addWidget(self.max_flow)
         layout.addLayout(row)
         self.summary = label_style(QLabel(), color=palette.MUTED)
         self.summary.setWordWrap(True)

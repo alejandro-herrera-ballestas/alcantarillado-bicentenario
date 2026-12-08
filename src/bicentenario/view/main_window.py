@@ -99,6 +99,10 @@ class MainWindow:
         self.compare_btn = ttk.Button(top, text="Comparar escenarios…",
                                       command=lambda: self._safe(self._open_compare))
         self.compare_btn.pack(side="left", padx=(6, 0))
+        self.max_flow_btn = ttk.Button(top, text="Flujo máximo…",
+                                      command=lambda: self._safe(self._show_max_flow))
+        self.max_flow_btn.state(["disabled"])
+        self.max_flow_btn.pack(side="left", padx=(6, 0))
         self.search_var = tk.StringVar()
         ttk.Button(top, text="Buscar", style="Accent.TButton",
                    command=lambda: self._safe(self._search_pipe)).pack(side="right")
@@ -242,6 +246,52 @@ class MainWindow:
         show = messagebox.showerror if report.has_errors else messagebox.showinfo
         show("Revisión de los datos", f"{report.summary()}\n\n{text}", parent=self.root)
 
+    def _show_max_flow(self) -> None:
+        result = self.app.calculate_max_flow()
+        rows = []
+        for pipe_id in result.min_cut_pipe_ids:
+            pipe = self.app.pipe(pipe_id)
+            rows.append(f"{pipe.id} · {pipe.from_node} → {pipe.to_node} · {pipe.qmax:.5f} m³/s")
+        cut = "\n".join(rows) or "Sin tuberías en el corte."
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Flujo máximo de la red")
+        dialog.transient(self.root)
+        body = ttk.Frame(dialog, padding=16)
+        body.pack(fill="both", expand=True)
+        ttk.Label(body, text=f"Caudal máximo teórico  {result.total_m3_s:.5f} m³/s").pack(anchor="w")
+        peak = self.app.last_discharge_peak()
+        observed = "Ejecute un escenario para consultar la descarga simulada."
+        if peak is not None:
+            observed = (f"Escenario {peak.scenario_id} · pico de descarga {peak.flow_m3_s:.5f} m³/s"
+                        f" · minuto {peak.time_min:g}")
+        ttk.Label(body, text=observed).pack(anchor="w", pady=(4, 12))
+        ttk.Label(body, text=f"Tuberías del corte mínimo\n{cut}").pack(anchor="w")
+
+        controls = ttk.Frame(body)
+        controls.pack(fill="x", pady=(12, 4))
+        ttk.Label(controls, text="Tubería").pack(side="left")
+        pipe_ids = self.app.graph.pipe_ids()
+        selected = tk.StringVar(value=next(iter(result.min_cut_pipe_ids), pipe_ids[0] if pipe_ids else ""))
+        ttk.Combobox(controls, values=pipe_ids, textvariable=selected, state="readonly",
+                     width=8).pack(side="left", padx=5)
+        ttk.Label(controls, text="Capacidad de prueba (m³/s)").pack(side="left")
+        capacity = ttk.Entry(controls, width=12)
+        capacity.pack(side="left", padx=5)
+        outcome = ttk.Label(body, wraplength=490, justify="left")
+
+        def compare_capacity() -> None:
+            trial = self.app.max_flow_with_capacity(selected.get(), capacity.get())
+            difference = trial.total_m3_s - result.total_m3_s
+            trial_cut = ", ".join(trial.min_cut_pipe_ids) or "Sin tuberías en el corte"
+            outcome.configure(text=f"Nuevo máximo  {trial.total_m3_s:.5f} m³/s"
+                                   f" · cambio {difference:+.5f} m³/s\nCorte mínimo  {trial_cut}")
+
+        ttk.Button(controls, text="Probar", command=lambda: self._safe(compare_capacity)).pack(side="left")
+        outcome.pack(anchor="w", pady=5)
+        ttk.Button(body, text="Cerrar", command=dialog.destroy).pack(anchor="e")
+        dialog.wait_visibility()
+        dialog.grab_set()
+
     def _start(self) -> None:
         if not self.app.loaded:
             raise InvalidStateError("Primero cargue los datos (botón «Abrir Excel…»).")
@@ -300,6 +350,7 @@ class MainWindow:
         """Habilita «Exportar» solo con una simulación hecha y «Comparar» solo con datos cargados."""
         self.export_btn.state(["!disabled"] if self.app.last_run is not None else ["disabled"])
         self.compare_btn.state(["!disabled"] if self.app.loaded else ["disabled"])
+        self.max_flow_btn.state(["!disabled"] if self.app.loaded else ["disabled"])
 
     def _export_report(self) -> None:
         if self.app.last_run is None:

@@ -165,7 +165,7 @@ class Snapshot(Mapping[str, float]):
 
 
 # ---------------------------------------------------------------------------
-# Contrato mínimo de la DoublyLinkedList de Persona A
+# Operaciones requeridas del almacenamiento del historial.
 # ---------------------------------------------------------------------------
 class DoublyLinkedListLike(Protocol):
     """Contrato mínimo que debe cumplir la ``DoublyLinkedList`` de Persona A."""

@@ -9,7 +9,7 @@ from pathlib import Path
 from PySide6.QtCore import QSignalBlocker, Qt, QTimer
 from PySide6.QtGui import QBrush, QColor, QFont, QIcon, QKeySequence, QPalette, QPixmap, QShortcut
 from PySide6.QtWidgets import (
-    QApplication, QButtonGroup, QCheckBox, QComboBox, QFileDialog, QFormLayout, QGridLayout,
+    QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QGridLayout,
     QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMainWindow, QMessageBox, QProgressDialog, QPushButton,
     QSlider, QSplitter, QStackedWidget, QStatusBar, QTabWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
@@ -146,7 +146,7 @@ class SewerWindow(QMainWindow):
 
         self.pages = QStackedWidget()
         self.simulation_page = self._build_simulation_page()
-        self.comparison = ComparisonPanel(self._compare, self._params)
+        self.comparison = ComparisonPanel(self._compare, self._params, lambda: self._safe(self._show_max_flow))
         self.reports_page = self._build_reports_page()
         for page in (self.simulation_page, self.comparison, self.reports_page):
             self.pages.addWidget(page)
@@ -466,6 +466,63 @@ class SewerWindow(QMainWindow):
         self._update_ranking_colors()
         self.playback.start()
 
+    def _show_max_flow(self):
+        result = self.app.calculate_max_flow()
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Flujo máximo de la red")
+        dialog.setMinimumWidth(460)
+        layout = QVBoxLayout(dialog)
+        layout.addWidget(heading(f"Máximo teórico  {result.total_m3_s:.5f} m³/s", 16))
+        cut = ", ".join(result.min_cut_pipe_ids) or "Sin tuberías en el corte"
+        layout.addWidget(QLabel(f"Corte mínimo  {cut}"))
+        peak = self.app.last_discharge_peak()
+        observed = "Ejecuta un escenario para consultar el pico de descarga."
+        if peak is not None:
+            observed = (f"Escenario {peak.scenario_id} · pico de descarga {peak.flow_m3_s:.5f} m³/s"
+                        f" · minuto {peak.time_min:g}")
+        peak_label = QLabel(observed)
+        peak_label.setWordWrap(True)
+        layout.addWidget(peak_label)
+
+        layout.addSpacing(8)
+        layout.addWidget(heading("Probar capacidad de una tubería"))
+        form = QFormLayout()
+        pipes = QComboBox()
+        pipes.addItems(self.app.graph.pipe_ids())
+        if result.min_cut_pipe_ids:
+            pipes.setCurrentText(result.min_cut_pipe_ids[0])
+        capacity = QLineEdit()
+        form.addRow("Tubería", pipes)
+        form.addRow("Capacidad de prueba (m³/s)", capacity)
+        layout.addLayout(form)
+        outcome = QLabel()
+        outcome.setWordWrap(True)
+
+        def show_current_capacity():
+            pipe = self.app.pipe(pipes.currentText())
+            capacity.setPlaceholderText(f"Actual {pipe.qmax:.5f}" if pipe else "")
+            outcome.clear()
+
+        def compare_capacity():
+            try:
+                trial = self.app.max_flow_with_capacity(pipes.currentText(), capacity.text())
+            except BicentenarioError as error:
+                outcome.setText(str(error))
+                return
+            difference = trial.total_m3_s - result.total_m3_s
+            trial_cut = ", ".join(trial.min_cut_pipe_ids) or "Sin tuberías en el corte"
+            outcome.setText(f"Nuevo máximo  {trial.total_m3_s:.5f} m³/s"
+                            f" · cambio {difference:+.5f} m³/s\nCorte mínimo  {trial_cut}")
+
+        pipes.currentTextChanged.connect(show_current_capacity)
+        show_current_capacity()
+        test_capacity = _button("Probar intervención", compare_capacity, primary=True)
+        test_capacity.setEnabled(pipes.count() > 0)
+        layout.addWidget(test_capacity)
+        layout.addWidget(outcome)
+        layout.addWidget(_button("Cerrar", dialog.accept))
+        dialog.exec()
+
     def _compare(self, scenario_a, scenario_b, params, show_result, show_error):
         def operation(model, on_step):
             model.compare_scenarios(scenario_a, scenario_b, params, on_step=on_step)
@@ -556,6 +613,7 @@ class SewerWindow(QMainWindow):
         for control in (self.duration, self.interval, self.scenario):
             control.setEnabled(loaded and idle)
         self.comparison.execute.setEnabled(self._job is None and self.comparison.scenario_a.count() > 1)
+        self.comparison.max_flow.setEnabled(loaded)
         self.warnings.setEnabled(self.app.report is not None)
         self._refresh_report()
         self._update_animation()

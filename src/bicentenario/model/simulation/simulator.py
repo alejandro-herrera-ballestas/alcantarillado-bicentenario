@@ -74,7 +74,6 @@ class QueueLike(Protocol):
     def __len__(self) -> int: ...
 
 
-# --- Cola de Persona A ---
 _ENQUEUE_NAMES = ("enqueue", "push", "put", "add")
 _DEQUEUE_NAMES = ("dequeue", "pop", "get", "poll", "remove", "popleft")
 
@@ -199,7 +198,6 @@ class Simulator:
         }
         self._nodes = sorted(nodes, key=natural_key)
 
-        # RF02: la topología sale del DirectedGraph de Persona A.
         self._graph = graph if graph is not None else self._build_graph(pipes, sink_ids)
         if graph is not None:
             missing = [pipe.id for pipe in pipes if not graph.has_pipe(pipe.id)]

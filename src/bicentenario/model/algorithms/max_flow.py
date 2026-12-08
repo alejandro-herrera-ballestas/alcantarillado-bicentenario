@@ -50,7 +50,7 @@ def _bfs(
     return parents
 
 
-def max_flow(graph: DirectedGraph) -> MaxFlowResult:
+def max_flow(graph: DirectedGraph, *, capacities: dict[str, float] | None = None) -> MaxFlowResult:
     """Aplica Edmonds–Karp a todas las fuentes y sumideros del grafo.
 
     Las capacidades se copian a la red residual. Cada tubería conserva su
@@ -61,11 +61,14 @@ def max_flow(graph: DirectedGraph) -> MaxFlowResult:
     sink = source + 1
     adjacency: list[list[_ResidualEdge]] = [[] for _ in range(sink + 1)]
     pipes = graph.pipes()
+    overrides = capacities or {}
+    capacity_by_pipe = {pipe.id: overrides.get(pipe.id, pipe.qmax) for pipe in pipes}
     reverse_by_pipe = {}
     for pipe in pipes:
         if pipe.from_node != pipe.to_node:
             reverse_by_pipe[pipe.id] = _add_edge(
-                adjacency, node_index[pipe.from_node], node_index[pipe.to_node], pipe.qmax
+                adjacency, node_index[pipe.from_node], node_index[pipe.to_node],
+                capacity_by_pipe[pipe.id],
             )
 
     # Los enlaces artificiales dejan que la red física determine el límite.
@@ -97,7 +100,7 @@ def max_flow(graph: DirectedGraph) -> MaxFlowResult:
     }
     cut = tuple(
         pipe.id for pipe in pipes
-        if pipe.qmax > 0
+        if capacity_by_pipe[pipe.id] > 0
         and node_index[pipe.from_node] in parents
         and node_index[pipe.to_node] not in parents
     )

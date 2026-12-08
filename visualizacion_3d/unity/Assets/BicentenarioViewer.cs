@@ -36,13 +36,22 @@ using UnityEngine.Rendering;
 [Serializable] internal class PipeFrame { public string id; public float utilization, offered_m3_s, depth_fraction, spill_strength; }
 [Serializable] internal class NodeFrame { public string id; public float depth_fraction, spill_strength; }
 [Serializable] internal class FrameData { public float time_min; public PipeFrame[] pipes; public NodeFrame[] nodes; }
-[Serializable] internal class RunData : BridgeReply { public ScenarioData scenario; public FrameData[] frames; }
+[Serializable] internal class DischargePeakData { public string scenario_id; public float time_min, flow_m3_s; }
+[Serializable] internal class RunData : BridgeReply
+{
+    public ScenarioData scenario;
+    public FrameData[] frames;
+    public DischargePeakData discharge_peak;
+}
 [Serializable] internal class ComparisonRow { public string pipe_id; public float a_pct, b_pct; }
 [Serializable] internal class ComparisonData : BridgeReply { public ComparisonRow[] rows; }
+[Serializable] internal class MaxFlowRow { public string id; public float flow_m3_s; public bool in_cut; }
+[Serializable] internal class MaxFlowData : BridgeReply { public float total_m3_s; public MaxFlowRow[] rows; }
+[Serializable] internal class FlowInterventionData : BridgeReply { public float total_m3_s; public string[] cut_ids; }
 
 internal sealed class BicentenarioViewer : MonoBehaviour
 {
-    private enum Panel { Simulation, Data, Comparison }
+    private enum Panel { Simulation, Data, Comparison, MaxFlow }
 
     private string root, dataset, loadedDataset, reportFolder;
     private string duration = "60", interval = "1", runDuration, runInterval, query = "";
@@ -52,6 +61,12 @@ internal sealed class BicentenarioViewer : MonoBehaviour
     private NetworkScene model;
     private RunData run;
     private ComparisonData comparison;
+    private MaxFlowData maxFlow;
+    private FlowInterventionData intervention;
+    private string interventionPipe = "", interventionCapacity = "", interventionLabel;
+    private bool showCut = true;
+    private bool showAllFlows;
+    private GUIStyle headingStyle, valueStyle;
     private Dictionary<string, PipeData> pipes;
     private Color[] palette;
     private Dictionary<string, float> peaks = new Dictionary<string, float>();
@@ -162,6 +177,9 @@ internal sealed class BicentenarioViewer : MonoBehaviour
             loadedDataset = path;
             run = null;
             comparison = null;
+            maxFlow = null;
+            intervention = null;
+            interventionPipe = interventionCapacity = "";
             selected = null;
             surface = false;
             step = 0;
@@ -218,10 +236,34 @@ internal sealed class BicentenarioViewer : MonoBehaviour
         });
     }
 
-    private async Task Perform(Func<Task> operation)
+    private async Task CalculateMaxFlow()
+    {
+        await Perform(async () =>
+        {
+            maxFlow = await Call<MaxFlowData>("max-flow", "--dataset", loadedDataset);
+            if (string.IsNullOrEmpty(interventionPipe))
+                interventionPipe = maxFlow.rows.FirstOrDefault(row => row.in_cut)?.id ?? "";
+            UpdateCutOverlay();
+            status = "Flujo máximo calculado.";
+        }, pausePlayback: false);
+    }
+
+    private async Task CalculateIntervention()
+    {
+        string pipe = interventionPipe.Trim(), capacity = interventionCapacity.Trim();
+        await Perform(async () =>
+        {
+            intervention = await Call<FlowInterventionData>("max-flow-intervention",
+                "--dataset", loadedDataset, "--pipe", pipe, "--capacity", capacity);
+            interventionLabel = $"{pipe.ToUpperInvariant()} · {capacity} m³/s";
+            status = "Intervención calculada.";
+        }, pausePlayback: false);
+    }
+
+    private async Task Perform(Func<Task> operation, bool pausePlayback = true)
     {
         if (busy) return;
-        SetMoving(false);
+        if (pausePlayback) SetMoving(false);
         busy = true;
         status = "Consultando el motor Python…";
         try { await operation(); }
@@ -293,7 +335,7 @@ internal sealed class BicentenarioViewer : MonoBehaviour
         if (!pipes.ContainsKey(id) && int.TryParse(id, out int number)) id = "P" + number;
         if (!pipes.ContainsKey(id)) { status = $"No se encontró la tubería {id}."; return; }
         selected = id;
-        panel = Panel.Simulation;
+        if (panel != Panel.MaxFlow) panel = Panel.Simulation;
         if (center) { focus = model.Pipes[id].center; zoom = Mathf.Min(zoom, 29); }
         DrawFrame();
     }
@@ -335,20 +377,30 @@ internal sealed class BicentenarioViewer : MonoBehaviour
 
     private void OnGUI()
     {
+        headingStyle ??= new GUIStyle(GUI.skin.label) { fontSize = 17, fontStyle = FontStyle.Bold };
+        valueStyle ??= new GUIStyle(GUI.skin.label) { fontSize = 26, fontStyle = FontStyle.Bold };
         float side = SidebarWidth;
         float left = Screen.width - side;
-        GUI.Box(new Rect(9, 9, Mathf.Min(555, left - 17), 42), "CIUDAD BICENTENARIO  /  RED DE ALCANTARILLADO");
-        GUI.Box(new Rect(left, 0, side, Screen.height), GUIContent.none);
+        float headerWidth = Mathf.Min(430, left - 24);
+        FillRect(new Rect(12, 12, headerWidth, 48), new Color(.055f, .095f, .13f, .96f));
+        FillRect(new Rect(12, 12, 3, 48), new Color(.32f, .78f, .82f));
+        GUI.Label(new Rect(23, 17, headerWidth - 16, 25), "Ciudad Bicentenario", headingStyle);
+        GUI.Label(new Rect(24, 38, headerWidth - 17, 20),
+            selected == null ? "Red de alcantarillado" : "Tubería seleccionada · " + selected);
+        FillRect(new Rect(left, 0, side, Screen.height), new Color(.10f, .14f, .18f));
+        FillRect(new Rect(left, 0, 1, Screen.height), new Color(.28f, .36f, .43f));
         GUILayout.BeginArea(new Rect(left+10, 10, side-20, Screen.height-20));
         GUILayout.BeginHorizontal();
         Tab("Simulación", Panel.Simulation);
         Tab("Datos", Panel.Data);
         Tab("Comparar", Panel.Comparison);
+        Tab("Flujo máx.", Panel.MaxFlow);
         GUILayout.EndHorizontal();
         scroll = GUILayout.BeginScrollView(scroll);
         GUILayout.Label(status);
         if (data == null || panel == Panel.Data) DrawData();
         else if (panel == Panel.Comparison) DrawComparison();
+        else if (panel == Panel.MaxFlow) DrawMaxFlow();
         else DrawSimulation();
         GUILayout.EndScrollView();
         GUILayout.EndArea();
@@ -357,11 +409,91 @@ internal sealed class BicentenarioViewer : MonoBehaviour
 
     private void Tab(string label, Panel target)
     {
-        if (GUILayout.Button(label) && panel != target)
+        Color previous = GUI.backgroundColor;
+        if (panel == target) GUI.backgroundColor = new Color(.47f, .83f, .91f);
+        bool clicked = GUILayout.Button(label);
+        GUI.backgroundColor = previous;
+        if (clicked && panel != target)
         {
             panel = target;
             scroll = Vector2.zero;
+            UpdateCutOverlay();
         }
+    }
+
+    private static void FillRect(Rect rect, Color tint)
+    {
+        Color previous = GUI.color;
+        GUI.color = tint;
+        GUI.DrawTexture(rect, Texture2D.whiteTexture);
+        GUI.color = previous;
+    }
+
+    private void UpdateCutOverlay()
+    {
+        if (maxFlow == null || model == null) return;
+        model.ShowMinCut(maxFlow.rows.Where(row => row.in_cut).Select(row => pipes[row.id]),
+                         panel == Panel.MaxFlow && showCut);
+    }
+
+    private void DrawMaxFlow()
+    {
+        GUILayout.Label("Flujo máximo de la red", headingStyle);
+        GUILayout.Label("Capacidad teórica considerando todas las fuentes.");
+        GUI.enabled = !busy;
+        if (GUILayout.Button("Calcular flujo máximo")) _ = CalculateMaxFlow();
+        GUI.enabled = true;
+        if (maxFlow == null) return;
+
+        GUILayout.Label($"{maxFlow.total_m3_s:F5} m³/s", valueStyle);
+        DischargePeakData peak = run?.discharge_peak;
+        if (peak == null)
+            GUILayout.Label("Ejecuta un escenario para consultar la descarga simulada.");
+        else
+            GUILayout.Label($"Escenario {peak.scenario_id} · pico de descarga {peak.flow_m3_s:F5} m³/s · min {peak.time_min:g}");
+        GUILayout.Label("Corte mínimo");
+        bool nextCut = GUILayout.Toggle(showCut, "Resaltar corte en violeta");
+        if (nextCut != showCut)
+        {
+            showCut = nextCut;
+            UpdateCutOverlay();
+        }
+        if (!maxFlow.rows.Any(row => row.in_cut)) GUILayout.Label("Sin tuberías en el corte.");
+        foreach (MaxFlowRow row in maxFlow.rows.Where(row => row.in_cut))
+            DrawMaxFlowRow(row);
+
+        GUILayout.Space(10);
+        GUILayout.Label("Probar capacidad de una tubería", headingStyle);
+        GUILayout.BeginHorizontal();
+        GUILayout.Label("ID");
+        interventionPipe = GUILayout.TextField(interventionPipe, GUILayout.Width(55));
+        GUILayout.Label("Capacidad (m³/s)");
+        interventionCapacity = GUILayout.TextField(interventionCapacity);
+        GUILayout.EndHorizontal();
+        GUI.enabled = !busy;
+        if (GUILayout.Button("Probar intervención")) _ = CalculateIntervention();
+        GUI.enabled = true;
+        if (intervention != null)
+        {
+            GUILayout.Label(interventionLabel);
+            float change = intervention.total_m3_s - maxFlow.total_m3_s;
+            GUILayout.Label($"Nuevo máximo {intervention.total_m3_s:F5} m³/s · cambio {change:+0.00000;-0.00000;0.00000} m³/s");
+            GUILayout.Label("Corte mínimo · " + (intervention.cut_ids.Length > 0
+                ? string.Join(", ", intervention.cut_ids) : "Sin tuberías en el corte"));
+        }
+
+        GUILayout.Space(10);
+        showAllFlows = GUILayout.Toggle(showAllFlows, "Ver el caudal asignado a todos los tramos");
+        if (showAllFlows)
+            foreach (MaxFlowRow row in maxFlow.rows)
+                DrawMaxFlowRow(row);
+    }
+
+    private void DrawMaxFlowRow(MaxFlowRow row)
+    {
+        PipeData pipe = pipes[row.id];
+        if (GUILayout.Button($"{row.id}   {pipe.from_node} → {pipe.to_node}   {row.flow_m3_s:F5} / {pipe.qmax:F5} m³/s"))
+            SelectPipe(row.id, true);
     }
 
     private void DrawData()
