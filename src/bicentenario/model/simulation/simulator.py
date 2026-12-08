@@ -227,10 +227,13 @@ class Simulator:
         }
 
         # S9: t_i = max(1, ceil(L / (V · 60 · Δt)))
-        self._transit = {
-            pipe.id: transit_steps(pipe.length_m, self._velocity, self._step_min)
-            for pipe in pipes
-        }
+        try:
+            self._transit = {
+                pipe.id: transit_steps(pipe.length_m, self._velocity, self._step_min)
+                for pipe in pipes
+            }
+        except ValueError as exc:
+            raise InputValidationError(str(exc)) from exc
 
         self._queue_factory = queue_factory or _default_queue_factory
         self._history_factory = history_factory or SimulationHistory
@@ -261,6 +264,9 @@ class Simulator:
         """Devuelve ``n_steps + 1`` snapshots (el 0 es la condición inicial)."""
         record = self._resolve_scenario(scenario)
         inflows = self._inflows(record)
+        duration_seconds = self._n_steps * self._step_min * 60.0
+        if not math.isfinite(math.fsum(inflows.values()) * duration_seconds):
+            raise InputValidationError("El volumen de lluvia está fuera del rango admitido. Reduzca la duración.")
 
         queues = {pipe.id: _as_queue(self._queue_factory()) for pipe in self._pipes}
         history = self._history_factory()

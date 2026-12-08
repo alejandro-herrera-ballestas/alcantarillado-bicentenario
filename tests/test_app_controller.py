@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import csv
 import sys
+from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -17,7 +19,7 @@ from bicentenario.controller import app_controller as controller_module  # noqa:
 from bicentenario.controller.app_controller import AppController, _balance_steps  # noqa: E402
 from bicentenario.errors import DataLoadError, InputValidationError, InvalidStateError  # noqa: E402
 from bicentenario.io.loader import export_csv  # noqa: E402
-from bicentenario.io.validators import validate_simulation_params  # noqa: E402
+from bicentenario.io.validators import validate_dataset, validate_simulation_params  # noqa: E402
 
 DATA = ROOT / "data" / "DataSetBicentenario.xlsx"
 pytestmark = pytest.mark.skipif(not DATA.exists(), reason="No está data/DataSetBicentenario.xlsx")
@@ -238,6 +240,59 @@ def test_export_includes_the_comparison_only_when_it_involves_the_exported_scena
     assert "comparacion_escenarios.csv" not in {f.name for f in files}
 
 
+def test_exports_in_the_same_second_are_independent(app, monkeypatch, tmp_path):
+    class FixedClock:
+        @staticmethod
+        def now():
+            return datetime(2026, 12, 7, 9)
+
+    monkeypatch.setattr(controller_module, "datetime", FixedClock)
+    sim_params = params()
+    app.run_simulation("2", sim_params)
+    app.compare_scenarios("2", "5", sim_params)
+    first, first_files = app.export_report(tmp_path)
+    original = {file.name: file.read_bytes() for file in first_files}
+    app.compare_scenarios("1", "3", sim_params)
+    second, second_files = app.export_report(tmp_path)
+    assert first != second
+    assert {file.name for file in second.iterdir()} == {file.name for file in second_files}
+    assert "comparacion_escenarios.csv" not in {file.name for file in second_files}
+    assert "volumenes_escenarios.csv" not in {file.name for file in second_files}
+    assert {file.name: file.read_bytes() for file in first.iterdir()} == original
+
+
+def test_failed_export_does_not_publish_partial_files(app, monkeypatch, tmp_path):
+    app.run_simulation("2", params())
+
+    def fail_csv(*args, **kwargs):
+        raise OSError("escritura interrumpida")
+
+    monkeypatch.setattr(controller_module, "write_csv_report", fail_csv)
+    with pytest.raises(InvalidStateError, match="escritura interrumpida"):
+        app.export_report(tmp_path)
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize(("duration", "step"), [("1e300", "1e-300"), ("1e308", "1e308")])
+def test_time_validation_rejects_nonrepresentable_values(duration, step):
+    with pytest.raises(InputValidationError):
+        params(duration, step)
+
+
+@pytest.mark.parametrize("interval", ["1e-308", "1e305"])
+def test_simulation_reports_unrepresentable_transit_or_rainfall(app, interval):
+    with pytest.raises(InputValidationError, match="rango"):
+        app.run_simulation("5", params(interval, interval))
+
+
+def test_sparse_pipe_ids_report_only_the_first_missing_numbers(app):
+    pipes = [replace(pipe, id="P90001") if pipe.id == "P59" else pipe for pipe in app.dataset.pipes]
+    report = validate_dataset(replace(app.dataset, pipes=pipes))
+    assert not report.has_errors
+    warning = next(issue.message for issue in report.warnings if "huecos" in issue.message)
+    assert warning.endswith("P59, P60, P61, P62, P63, P64, P65, P66, P67, P68…")
+
+
 def test_export_flows_and_volumes_match_the_same_snapshot(app, tmp_path):
     sim_params = params("120", "1")
     history = app.run_simulation("2", sim_params)
@@ -256,6 +311,10 @@ def test_export_flows_and_volumes_match_the_same_snapshot(app, tmp_path):
     state = frame.pipes["P31"]
     assert float(peak["minuto_pico"]) == float(row["tiempo_min"]) == frame.time_min == 1.0
     assert float(row["utilizacion_pct"]) == pytest.approx(state.utilization_pct)
+    assert float(row["demanda_pct"]) == pytest.approx(state.demand_pct)
+    assert float(row["utilizacion_transportada_pct"]) == 100.0
+    assert float(peak["demanda_max_pct"]) == pytest.approx(state.demand_pct)
+    assert float(peak["utilizacion_transportada_en_pico_demanda_pct"]) == 100.0
     assert float(row["caudal_solicitado_m3_s"]) == pytest.approx(state.requested_m3_s)
     assert float(row["caudal_transportado_m3_s"]) == pytest.approx(state.transported_m3_s)
     assert float(row["capacidad_m3_s"]) == pytest.approx(app.pipe("P31").qmax)

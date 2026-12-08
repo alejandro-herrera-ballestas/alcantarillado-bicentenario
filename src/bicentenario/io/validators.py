@@ -19,6 +19,7 @@ import math
 import re
 from collections import Counter, defaultdict, deque
 from dataclasses import dataclass
+from itertools import chain, islice, pairwise
 
 from bicentenario.errors import InputValidationError
 from bicentenario.io.records import (
@@ -124,7 +125,8 @@ def _check_pipes(dataset: RawDataset, report: ValidationReport) -> None:
         if m:
             numbers.append(int(m.group(1)))
     if numbers and len(numbers) == len(pipes):
-        missing = sorted(set(range(1, max(numbers) + 1)) - set(numbers))
+        gaps = (range(previous + 1, current) for previous, current in pairwise(sorted({0, *numbers})))
+        missing = list(islice(chain.from_iterable(gaps), 11))
         if missing:
             shown = ", ".join(f"P{n}" for n in missing[:10]) + ("…" if len(missing) > 10 else "")
             report.warning(f"La numeración de tuberías tiene huecos: faltan {shown}",
@@ -343,6 +345,10 @@ def validate_simulation_params(duration_text: str, step_text: str,
         raise InputValidationError(
             f"El intervalo ({step:g} min) no puede ser mayor que la duración ({duration:g} min).")
     ratio = duration / step
+    if not math.isfinite(ratio):
+        raise InputValidationError(f"Son demasiados pasos (máximo {max_steps}). Aumente el intervalo.")
+    if not math.isfinite(duration * 60.0) or not math.isfinite(1.0 / (step * 60.0)):
+        raise InputValidationError("La duración o el intervalo están fuera del rango numérico admitido.")
     if abs(ratio - round(ratio)) > 1e-9:
         raise InputValidationError(
             f"La duración ({duration:g} min) debe ser múltiplo del intervalo ({step:g} min).")

@@ -89,7 +89,12 @@ def transit_steps(
     step = _positive(step_min, "El paso de simulación (min)")
 
     meters_per_step = velocity * SECONDS_PER_MINUTE * step
-    return max(MIN_TRANSIT_STEPS, math.ceil(length / meters_per_step))
+    if not math.isfinite(meters_per_step) or meters_per_step <= 0:
+        raise ValueError("La distancia recorrida en un paso está fuera del rango admitido.")
+    steps = length / meters_per_step
+    if not math.isfinite(steps):
+        raise ValueError("El tiempo de tránsito está fuera del rango admitido. Aumente el intervalo.")
+    return max(MIN_TRANSIT_STEPS, math.ceil(steps))
 
 
 # ---------------------------------------------------------------------------

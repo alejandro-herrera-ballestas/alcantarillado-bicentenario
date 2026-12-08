@@ -8,6 +8,7 @@ import re
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from bicentenario.errors import InputValidationError, InvalidStateError
 from bicentenario.io.loader import load_and_validate
@@ -192,20 +193,25 @@ class AppController:
         if run is None:
             raise InvalidStateError("Primero ejecute una simulación (botón «Iniciar») para poder exportar el reporte.")
         label = re.sub(r"[^\w\-]+", "_", str(run.scenario.id)).strip("_") or "x"
-        out_dir = Path(folder) / f"reporte_escenario_{label}_{datetime.now():%Y%m%d_%H%M%S}"
+        destination = Path(folder)
+        prefix = f"reporte_escenario_{label}_{datetime.now():%Y%m%d_%H%M%S}_"
         comparison = self._comparison_for(run)
         critical = critical_pipes(run.history)
         balance = mass_balance(run.history, self.graph, steps=_balance_steps(len(run.history)))
         try:
-            text_file = write_report(
-                out_dir / "reporte.txt", history=run.history, graph=self.graph, dataset=dataset,
-                scenario=run.scenario, params=run.params, critical=critical,
-                comparison=comparison, balance=balance)
-            csv_files = write_csv_report(
-                out_dir, history=run.history, scenario=run.scenario, critical=critical,
-                graph=self.graph,
-                comparison=comparison)
+            destination.mkdir(parents=True, exist_ok=True)
+            with TemporaryDirectory(dir=destination, prefix=".reporte_") as temporary:
+                staging = Path(temporary) / "archivos"
+                text_file = write_report(
+                    staging / "reporte.txt", history=run.history, graph=self.graph, dataset=dataset,
+                    scenario=run.scenario, params=run.params, critical=critical,
+                    comparison=comparison, balance=balance)
+                csv_files = write_csv_report(
+                    staging, history=run.history, scenario=run.scenario, critical=critical,
+                    graph=self.graph, comparison=comparison)
+                out_dir = destination / (prefix + Path(temporary).name.removeprefix(".reporte_"))
+                staging.rename(out_dir)
         except OSError as exc:
             raise InvalidStateError(
                 f"No se pudo guardar el reporte en «{folder}»: {exc.strerror or exc}") from exc
-        return out_dir, [text_file, *csv_files]
+        return out_dir, [out_dir / path.name for path in (text_file, *csv_files)]

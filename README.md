@@ -15,15 +15,15 @@ La interfaz anterior se abre con python main.py --tk si el intérprete incluye T
 
 La ventana carga automáticamente el Excel de la carpeta de datos. También puede abrir un Excel del mismo formato o una carpeta con los cinco CSV. El plano es un esquema de conectividad y las longitudes reales se consultan en la ficha.
 
-Activa **Animar flujo** en la barra del grafo para ver pulsos en las tuberías con agua en tránsito. Su movimiento indica el sentido del flujo. El color de la tubería sigue indicando la demanda respecto de su capacidad.
+Activa **Animar flujo** en la barra del grafo para ver pulsos en las tuberías con agua en tránsito. Su movimiento indica el sentido del flujo. La vista **Uso transportado actual** colorea el grafo según caudal transportado dividido por capacidad. **Demanda actual** usa el caudal solicitado en el mismo instante. **Picos del escenario** resalta las tuberías cuya demanda superó su capacidad durante la corrida.
 
 ## Demostración
 
 1. Seleccione **2 — Light rain (10 mm/h)**, duración **120 min** e intervalo **1 min**. Pulse **Iniciar**.
-2. Active **Solo sobrecargas**, seleccione **P31** y pulse **Ir al pico**. Aparece el minuto 1 y la ficha muestra la demanda, el transporte, la capacidad y los volúmenes. El porcentaje y el color representan demanda nueva relativa a capacidad.
-3. Busque **P25** y active **Conexiones**. Los halos azul y violeta muestran los tramos aguas arriba y aguas abajo. La gráfica de caudal se actualiza al seleccionar la tubería. Haz clic sobre la gráfica o mueve la línea de tiempo para consultar otro instante. Si la demanda es muy alta, desmarca **Demanda** para ver mejor el transporte y el límite de capacidad.
+2. Active **Solo sobrecargas**, seleccione **P25** y pulse **Ir al pico**. En el minuto 51, la ficha y la gráfica muestran **227,70 % de demanda** y **100,00 % de uso transportado**.
+3. Active **Conexiones** para ver los tramos aguas arriba y aguas abajo. Haz clic sobre la gráfica o mueve la línea de tiempo para consultar otro instante. Si la demanda es muy alta, desmarca **Demanda** para ver mejor el transporte y el límite de capacidad.
 4. Abra **Comparación** desde la barra lateral, escoja **2** y **5** y pulse **Comparar**. Revise los volúmenes descargados y retenidos además de los picos. Abra **Reportes** y exporte la última simulación.
-5. Consulte el balance en el TXT y filtre el historial CSV por **P31** y paso **1**. La fila corresponde al instante que muestra la ficha. El escenario de 10 mm/h alcanza 15 sobrecargas en esta corrida.
+5. Consulte el balance en el TXT y filtre el historial CSV por **P25** y paso **51**. La fila corresponde al instante que muestra la ficha. En esta corrida, 15 tuberías tienen picos de demanda superiores a su capacidad.
 
 ## Archivos del reporte
 
@@ -31,12 +31,14 @@ Activa **Animar flujo** en la barra del grafo para ver pulsos en las tuberías c
 |---|---|
 | reporte.txt | Escenario, pico y minuto por tubería, sobrecargas, volúmenes y balance |
 | resumen.csv | Indicadores y volúmenes totales y pendientes |
-| tuberias_criticas.csv | Máximo, minuto del pico y estado |
-| historial_utilizacion.csv | Instante, utilización, demanda, transporte, capacidad y volúmenes por tubería |
-| comparacion_escenarios.csv | Diferencia de utilización máxima por tubería |
+| tuberias_criticas.csv | Demanda máxima, utilización transportada en el mismo instante, minuto y estado |
+| historial_utilizacion.csv | Instante, porcentaje de demanda, porcentaje transportado, caudales, capacidad y volúmenes por tubería |
+| comparacion_escenarios.csv | Diferencia de demanda máxima por tubería |
 | volumenes_escenarios.csv | Lluvia, descarga, retención y tránsito final de los dos escenarios |
 
 Los dos archivos de comparación se incluyen cuando los escenarios y parámetros de la última comparación corresponden a la simulación que se exporta. La retención atribuida a una tubería es agua en el pozo de origen. En el balance se suma el almacenamiento de cada pozo una sola vez.
+
+Cada exportación TXT/CSV crea su propia carpeta. Las columnas históricas `utilizacion_pct` y `max_utilizacion_pct` conservan el porcentaje de demanda para permitir que se sigan leyendo los CSV anteriores. Los archivos nuevos incluyen columnas explícitas para demanda y utilización transportada.
 
 ## Pruebas y documentación
 
