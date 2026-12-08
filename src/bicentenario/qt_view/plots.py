@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from bisect import bisect_right
+
 from PySide6.QtCore import QSignalBlocker, Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QHBoxLayout, QHeaderView, QLabel, QTableWidget, QTableWidgetItem, QVBoxLayout,
 )
+import numpy as np
 import pyqtgraph as pg
 
 from bicentenario.errors import BicentenarioError
@@ -101,6 +104,8 @@ class FlowPlot(Surface):
 
     def clear(self):
         self._pipe = None
+        self._times = self._requested = self._transported = ()
+        self._drawn_points = 0
         self.title.setText("Caudal por tubería")
         self.requested.setData([], [])
         self.transported.setData([], [])
@@ -119,8 +124,9 @@ class FlowPlot(Surface):
             times.append(frame.time_min)
             requested.append(state.requested_m3_s)
             transported.append(state.transported_m3_s)
-        self.requested.setData(times, requested)
-        self.transported.setData(times, transported)
+        self._times, self._requested, self._transported = map(np.asarray, (times, requested, transported))
+        self._drawn_points = 0
+        self.plot.setXRange(times[0], times[-1], padding=0.04)
         self.capacity.setValue(pipe.qmax)
         self.capacity.show()
         self._show_demand(self.demand.isChecked())
@@ -138,6 +144,11 @@ class FlowPlot(Surface):
             return
         time_min = frame.time_min
         state = frame.pipes[self._pipe.id]
+        end = bisect_right(self._times, time_min)
+        if end != self._drawn_points:
+            self.requested.setData(self._times[:end], self._requested[:end])
+            self.transported.setData(self._times[:end], self._transported[:end])
+            self._drawn_points = end
         self.instant.setText(f"{time_min:g} min")
         self.cursor.setValue(time_min)
         self.cursor.show()
@@ -155,7 +166,7 @@ class FlowPlot(Surface):
     def _show_demand(self, enabled):
         self.requested.setVisible(enabled)
         self.requested_point.setVisible(enabled)
-        self.plot.enableAutoRange()
+        self.plot.enableAutoRange(x=False, y=True)
 
     def _choose_time(self, event):
         if self.cursor.isVisible() and event.button() == Qt.MouseButton.LeftButton:
@@ -237,13 +248,18 @@ class ComparisonPanel(Surface):
     def compare(self):
         try:
             params = self._read_params()
-            result = self._compare(self.scenario_a.currentData(), self.scenario_b.currentData(), params)
+            self._compare(self.scenario_a.currentData(), self.scenario_b.currentData(), params,
+                          lambda result: self.show_result(params, result), self.show_error)
         except BicentenarioError as exc:
-            self.last_error = str(exc)
-            self._result = None
-            self.summary.setText(self.last_error)
-            self._reset_metrics()
-            return
+            self.show_error(str(exc))
+
+    def show_error(self, message):
+        self.last_error = message
+        self._result = None
+        self.summary.setText(message)
+        self._reset_metrics()
+
+    def show_result(self, params, result):
         self.last_error = None
         self._result = result
         self.summary.setText(

@@ -42,8 +42,8 @@ pero **ninguna** se delega para las estructuras obligatorias.
   nombres de campo que `io.records` (`PipeRecord`, `BasinRecord`, `ScenarioRecord`).
   `from_record()` convierte por atributos, sin importar `io` desde `model` (evita
   import circular).
-- `graph/directed_graph.py`: **lista de adyacencia saliente y entrante**. El `dict`
-  se usa solo como contenedor indexado; la consulta por ID usa la `HashTable` propia.
+- `graph/directed_graph.py`: **lista de adyacencia saliente y entrante**.
+  Los nodos y las tuberías se indexan por identificador en dos tablas `HashTable` propias.
   Las adyacencias se devuelven ordenadas con `natural_key` (P2 < P10) para que los
   recorridos sean deterministas.
 - `graph/topology.py`: detección de ciclos (DFS iterativo con colores y `Stack`),
@@ -70,11 +70,10 @@ alcanzables desde las fuentes y pueden llegar al sumidero.
 | Comparación de escenarios | `algorithms/scenario_comparison.py` | — | Delta de utilización por tubería y resumen |
 | Reporte TXT/CSV | `io/report_writer.py` | `csv` (stdlib) para escritura | `resumen.csv`, críticas, comparación e historial |
 
-La identidad del balance de masa se deriva del modelo de Persona B: en cada nodo no
-sumidero, la suma de `PipeState.flow` de las tuberías salientes debe igualar
-`NodeState.inflow`; en los sumideros el caudal se descarga (S8) y en los extremos
-muertos se acumula (S12c). El agua en tránsito no está expuesta en los `Snapshot`
-y se documenta como limitación del verificador.
+Los `Snapshot` registran la lluvia y descarga del intervalo, el almacenamiento en
+pozos y el volumen en tránsito por tubería. El verificador comprueba la conservación
+en cada pozo y tubería y contrasta la lluvia acumulada con la descarga acumulada,
+el almacenamiento y el volumen en tránsito.
 
 ---
 
@@ -100,15 +99,11 @@ Ran 42 tests ... OK
 
 ---
 
-## 5. Puntos de convivencia con B y C
+## 5. Integración
 
-- **No se modificó** ningún archivo de `model/simulation/`, `io/loader.py`,
-  `io/validators.py`, `io/records.py`, `controller/`, `view/` ni `main.py`.
-- C mantiene sus validaciones de topología en `io/validators.py`; si decide delegar
-  en `graph/topology.py`, debe ser C quien edite ese archivo.
+- El controlador valida los datos, construye el grafo y conecta el modelo con la reproducción en Qt.
 - Los umbrales de color están duplicados deliberadamente en `critical_pipes.py`
   (constantes locales) para que `model` no importe `view/color_scale.py`. Si se
   cambia la escala, sincronizar ambos módulos.
-- `openpyxl` no está instalado en el entorno actual: la carga desde Excel de C
-  requiere añadirlo a `requirements.txt`. La verificación de esta parte leyó el
-  XLSX directamente desde su XML interno, sin dependencias.
+- `openpyxl` está en `requirements.txt` y se usa para cargar el Excel del docente.
+  Los CSV de entrada se incluyen en [data/csv](../../data/csv).

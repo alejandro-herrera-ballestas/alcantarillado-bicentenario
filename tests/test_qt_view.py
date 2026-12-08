@@ -1,6 +1,7 @@
 """Flujos de trabajo de la interfaz Qt con el dataset docente."""
 
 import csv
+import gc
 import os
 import sys
 from pathlib import Path
@@ -14,6 +15,8 @@ DATA = ROOT / "data" / "DataSetBicentenario.xlsx"
 
 @pytest.fixture(scope="module")
 def qt_app():
+    # Los ciclos de Tk de las pruebas anteriores se liberan en el hilo principal.
+    gc.collect()
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     widgets = pytest.importorskip("PySide6.QtWidgets")
     from bicentenario.qt_view.window import configure_application
@@ -25,6 +28,7 @@ def qt_app():
 
 @pytest.fixture
 def window(qt_app):
+    from PySide6.QtCore import QEvent
     from bicentenario.qt_view.window import SewerWindow
 
     view = SewerWindow(DATA)
@@ -32,6 +36,9 @@ def window(qt_app):
     qt_app.processEvents()
     yield view
     view.close()
+    if view._job is None:
+        view.deleteLater()
+        qt_app.sendPostedEvents(view, QEvent.Type.DeferredDelete)
     qt_app.processEvents()
 
 
@@ -83,6 +90,57 @@ def test_peak_synchronizes_graph_chart_and_inspector(window):
     assert window.playback.step == 9
     assert window.series.instant.text() == "9 min"
     assert window.series.readings["requested"].text() == window.inspect_values["requested"].text()
+
+
+def test_table_and_chart_reveal_results_up_to_the_current_minute(window):
+    from PySide6.QtCore import Qt
+    from bicentenario.model.algorithms.critical_pipes import critical_pipes
+
+    window.duration.setText("120")
+    window.start.click()
+    window.pause.click()
+    window.search.setText("P25")
+    window.search.returnPressed.emit()
+    index = window._table_row("P25")
+    assert window.table.item(index, 1).text() == "0.00"
+    assert list(window.series.requested.getData()[0]) == [0.0]
+    first_cell = window.table.item(0, 0)
+
+    for step in (50, 51, 20, 120, 0):
+        window.slider.setValue(step)
+        expected = critical_pipes(list(window.history)[:step + 1])
+        assert window._ranking_rows == expected
+        assert window.series.requested.getData()[0][-1] == step
+        assert window.series.transported.getData()[0][-1] == step
+        assert window.table.item(0, 0) is first_cell
+        for index, row in enumerate(expected):
+            color = window.network.canvas.pipe_color(row.pipe_id)
+            assert window.table.item(index, 4).data(Qt.ItemDataRole.UserRole) == color
+
+    window.slider.setValue(51)
+    index = window._table_row("P25")
+    old_color = window.table.item(index, 4).data(Qt.ItemDataRole.UserRole)
+    mode = window.network.view_mode
+    mode.setCurrentIndex(mode.findData("demand"))
+    new_color = window.table.item(index, 4).data(Qt.ItemDataRole.UserRole)
+    assert old_color != new_color == window.network.canvas.pipe_color("P25")
+    window.only_overloaded.setChecked(True)
+    assert window._table_row("P25") is not None
+    window.reset.click()
+    assert window.table.rowCount() == 0
+    assert list(window.series.requested.getData()[0]) == [0.0]
+
+
+def test_new_wet_pipes_do_not_shift_pulses_already_in_motion(window):
+    canvas = window.network.canvas
+    pulse = canvas._pipes["P25"].pulse
+    canvas._wet = ("P25",)
+    canvas._move_pulses()
+    position = pulse.pos()
+
+    canvas._wet = ("P1", "P25")
+    canvas._move_pulses()
+    assert pulse.pos() == position
 
 
 def test_qt_excel_load_plot_seek_pause_and_resume(window, qt_app, monkeypatch):
@@ -214,6 +272,98 @@ def test_crossings_leave_the_top_pipe_and_junctions_continuous(qt_app):
     assert lower.p1().y() == pytest.approx(56)
     assert lower.p2() == QPointF(50, 100)
     assert clipped["vertical"].boundingRect() == QRectF(50, 0, 0, 100)
+
+
+def test_qt_can_search_and_click_nodes_and_read_the_current_state(window, qt_app):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from bicentenario.model.structures.hash_table import HashTable
+
+    assert isinstance(window.app.graph._nodes, HashTable)
+    window.start.click()
+    window.slider.setValue(20)
+    window.search.setText("nodo 31")
+    window.search.returnPressed.emit()
+    assert window.selected_node == "31"
+    assert window.side.currentWidget() is window.node_inspector
+    assert window.node_values["kind"].text() == "Sumidero"
+    assert window.node_values["incoming"].text() == "2"
+    assert window.node_values["time"].text() == "20 min"
+    assert window.node_values["flow"].text() == f"{window.frame.nodes['31'].inflow:.6f} m³/s"
+    assert window.node_values["stored"].text() == "0.000 m³"
+    window.slider.setValue(21)
+    assert window.node_values["time"].text() == "21 min"
+
+    canvas = window.network.canvas
+    canvas.fit_network()
+    qt_app.processEvents()
+    QTest.mouseClick(canvas.viewport(), Qt.MouseButton.LeftButton, pos=canvas.mapFromScene(canvas._nodes["1"]))
+    assert window.selected_node == "1"
+    assert window.node_values["kind"].text() == "Fuente"
+    window.search.setText("25")
+    window.search.returnPressed.emit()
+    assert window.selected == "P25" and window.selected_node is None
+
+
+def test_qt_draws_parallel_pipes_as_separately_selectable_routes(window, qt_app):
+    from dataclasses import replace
+
+    canvas = window.network.canvas
+    dataset = window.app.dataset
+    original = next(pipe for pipe in dataset.pipes if pipe.id == "P25")
+    parallel = replace(original, id="P60")
+    canvas.set_network(window.app.layout, [*dataset.pipes, parallel], dataset.sources, dataset.sinks, window.app.paths)
+    qt_app.processEvents()
+    for pipe_id in ("P25", "P60"):
+        drawing = canvas._pipes[pipe_id]
+        assert canvas._pipe_at(canvas.mapFromScene(drawing.center)) == pipe_id
+
+
+def test_qt_long_jobs_are_responsive_and_cancellable(window):
+    from PySide6.QtCore import QEventLoop, QTimer
+    from PySide6.QtWidgets import QPushButton
+    from bicentenario.errors import InputValidationError
+
+    def wait_until_finished():
+        job = window._job
+        loop = QEventLoop()
+        timeout = QTimer(singleShot=True)
+        timeout.timeout.connect(loop.quit)
+        job.finished.connect(loop.quit)
+        timeout.start(30000)
+        loop.exec()
+        assert window._job is None, f"El cálculo llegó a {job._percent} % antes del plazo de la prueba."
+
+    gc.collect()
+    seen = []
+    window.duration.setText("420")
+    window.start.click()
+    assert window._job is not None and window._progress.isVisible()
+    QTimer.singleShot(0, lambda: seen.append(window._job is not None))
+    wait_until_finished()
+    assert seen == [True]
+    previous = window.app.last_run
+    assert len(previous.history) == 421
+    window.reset.click()
+
+    window.duration.setText("1800")
+    window.start.click()
+    cancel = next(button for button in window._progress.findChildren(QPushButton) if button.text() == "Cancelar")
+    cancel.click()
+    wait_until_finished()
+    assert window.app.last_run is previous
+    assert "cancelado" in window.statusBar().currentMessage()
+
+    window.duration.setText("240")
+    window.nav_buttons["comparison"].click()
+    window.comparison.execute.click()
+    assert window._job is not None
+    wait_until_finished()
+    assert window.app.last_run is previous
+    assert window.comparison.table.rowCount() == 59
+    window.duration.setText("100000")
+    with pytest.raises(InputValidationError, match="estados"):
+        window._start()
 
 
 def test_peak_map_seeks_to_a_pipe_peak_and_keeps_the_report_at_the_current_minute(window, qt_app):

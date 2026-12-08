@@ -5,6 +5,7 @@ La ventana solo habla con esta clase y no conoce los detalles de las otras parte
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -22,6 +23,7 @@ from bicentenario.model.algorithms.scenario_comparison import (
     compare_scenarios as compare_histories,
 )
 from bicentenario.model.algorithms.search import find_pipe as find_pipe_in_graph
+from bicentenario.model.algorithms.search import find_node as find_node_in_graph
 from bicentenario.model.graph.directed_graph import DirectedGraph
 from bicentenario.model.graph.topology import connected_pipes
 from bicentenario.model.simulation.simulator import Simulator
@@ -121,6 +123,10 @@ class AppController:
         self._require_loaded()
         return connected_pipes(self.graph, pipe_id)
 
+    def find_node(self, text: str) -> str:
+        self._require_loaded()
+        return find_node_in_graph(self.graph, text).node_id
+
     def scenario_choices(self) -> list[tuple[str, str]]:
         """Pares ``(id, texto)`` para el selector de escenarios (RF04)."""
         dataset = self._require_loaded()
@@ -135,10 +141,10 @@ class AppController:
         return found
 
     # ============================================================= simulación
-    def _simulate(self, scenario: ScenarioRecord, params: SimulationParams):
-        return Simulator(self._require_loaded(), params, graph=self.graph).run(scenario.id)
+    def _simulate(self, scenario: ScenarioRecord, params: SimulationParams, on_step=None):
+        return Simulator(self._require_loaded(), params, graph=self.graph).run(scenario.id, on_step=on_step)
 
-    def run_simulation(self, scenario_id: str, params: SimulationParams):
+    def run_simulation(self, scenario_id: str, params: SimulationParams, *, on_step: Callable[[int], None] | None = None):
         """Ejecuta la simulación de un escenario y devuelve su historial (RF06).
 
         El historial cumple lo que espera la ventana: ``len(h)``,
@@ -147,7 +153,7 @@ class AppController:
         """
         self._require_loaded()
         scenario = self._scenario(scenario_id)
-        history = self._simulate(scenario, params)
+        history = self._simulate(scenario, params, on_step)
         self.last_run = SimulationRun(scenario, params, history)
         return history
 
@@ -157,7 +163,7 @@ class AppController:
         return f"Escenario {scenario.id} ({scenario.intensity_mm_h:g} mm/h)"
 
     def compare_scenarios(self, scenario_a: str, scenario_b: str,
-                          params: SimulationParams) -> ScenarioComparison:
+                          params: SimulationParams, *, on_step: Callable[[int], None] | None = None) -> ScenarioComparison:
         """Simula dos escenarios con los mismos parámetros y los compara (RF11).
 
         Compara la utilización máxima de cada tubería durante toda la simulación.
@@ -167,8 +173,12 @@ class AppController:
         if str(scenario_a).strip() == str(scenario_b).strip():
             raise InputValidationError("Elija dos escenarios distintos para compararlos.")
         a, b = self._scenario(scenario_a), self._scenario(scenario_b)
+        second_progress = None
+        if on_step is not None:
+            def second_progress(step: int):
+                on_step(params.n_steps + step)
         result = compare_histories(
-            self._simulate(a, params), self._simulate(b, params),
+            self._simulate(a, params, on_step), self._simulate(b, params, second_progress),
             name_a=self._scenario_name(a), name_b=self._scenario_name(b))
         self.last_comparison = ComparisonRun(a, b, params, result)
         return result

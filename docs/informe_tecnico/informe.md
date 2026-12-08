@@ -6,9 +6,9 @@ La aplicación representa la red dirigida hasta Punta Canoa y permite comparar l
 
 ## Diseño y estructuras
 
-La carga valida el Excel o los CSV y construye el grafo. El grafo guarda listas de adyacencia de entrada y salida y permite consultas por identificador con la tabla hash del equipo. BFS usa la cola propia. DFS y la reconstrucción de caminos usan la pila. Cada tubería tiene una cola de tránsito y el historial se conserva en una lista doblemente enlazada. La interfaz navega los estados del historial y los reportes los usan para exportar las mismas mediciones.
+La carga valida el Excel o los [CSV equivalentes](../../data/csv) y construye el grafo. El grafo guarda listas de adyacencia de entrada y salida e indexa nodos y tuberías en tablas hash propias. BFS usa la cola propia. DFS y la reconstrucción de caminos usan la pila. Cada tubería tiene una cola de tránsito y el historial se conserva en una lista doblemente enlazada. La interfaz navega los estados del historial y los reportes los usan para exportar las mismas mediciones.
 
-El dibujo aplica capas y un orden por baricentro para reducir cruces. Los recorridos de la ficha reutilizan el grafo dirigido. El resaltado aguas arriba sigue las adyacencias entrantes. El resaltado aguas abajo sigue las salientes.
+El dibujo aplica capas y un orden por baricentro para reducir cruces. Las tuberías paralelas se separan en el dibujo conservando sus nodos de origen y destino. La ficha permite consultar una tubería o un nodo. El resaltado aguas arriba sigue las adyacencias entrantes y el de aguas abajo sigue las salientes.
 
 ## Modelo de simulación
 
@@ -30,11 +30,10 @@ En estas corridas los escenarios lluviosos descargan el mismo volumen durante el
 
 ## Validación
 
-- Cargar el Excel oficial y sus CSV y comprobar que representan la misma red.
-- Comprobar BFS, DFS y el recorrido en ambas direcciones para una tubería.
-- Probar una confluencia con retardo, sobrecarga y descarga al sumidero. Verificar que la lluvia acumulada sea igual a la descarga más el almacenamiento y el volumen en tránsito.
-- Comparar el minuto del pico y los caudales de la ficha con la fila correspondiente del CSV.
-- Repetir el mismo escenario con los mismos parámetros y verificar la consistencia.
+- La carga del Excel y de los CSV produjo el mismo grafo y los mismos 121 instantes en cada uno de los cinco escenarios. BFS y DFS recorren el grafo propio. En el caso del nodo 1, ambos recorridos alcanzan el sumidero por 1 → C → 31.
+- Los cinco casos cerraron el balance de masa. La desviación máxima registrada fue 6,98 × 10⁻¹⁰ m³. El verificador detecta errores locales aunque se conserve el total de la red. Las corridas lluviosas con intervalo de un minuto descargaron por primera vez en el minuto 12.
+- En el escenario 2, el pico de P25 aparece en el minuto 51. La ficha, la gráfica y el CSV muestran **227,70 % de demanda** y **100,00 % de utilización transportada**.
+- La interfaz permite cancelar una corrida larga sin reemplazar el último resultado completo. Para acotar el uso de memoria, una operación admite hasta 500.000 estados de nodos y tuberías. En una comparación se cuentan los dos historiales.
 
 ## Conclusiones y límites
 

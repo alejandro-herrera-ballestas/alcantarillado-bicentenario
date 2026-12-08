@@ -260,8 +260,10 @@ class Simulator:
             graph.add_pipe(pipe)  # type: ignore[arg-type]
         return graph
 
-    def run(self, scenario: str | ScenarioLike) -> SimulationHistory:
+    def run(self, scenario: str | ScenarioLike, *, on_step: Callable[[int], None] | None = None) -> SimulationHistory:
         """Devuelve ``n_steps + 1`` snapshots (el 0 es la condición inicial)."""
+        if on_step is not None:
+            on_step(0)
         record = self._resolve_scenario(scenario)
         inflows = self._inflows(record)
         duration_seconds = self._n_steps * self._step_min * 60.0
@@ -281,6 +283,8 @@ class Simulator:
         ))
         for step in range(1, self._n_steps + 1):
             history.append(self._advance(step, inflows, queues, stored, in_transit))
+            if on_step is not None:
+                on_step(step)
         return history
 
     def _resolve_scenario(self, scenario: str | ScenarioLike) -> ScenarioLike:
