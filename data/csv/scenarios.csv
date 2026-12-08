@@ -1,0 +1,6 @@
+Scenario,Intensity,Condition
+1,0 mm/h,Dry weather
+2,10 mm/h,Light rain
+3,30 mm/h,Moderate rain
+4,60 mm/h,Heavy rain
+5,100 mm/h,Extreme rain
