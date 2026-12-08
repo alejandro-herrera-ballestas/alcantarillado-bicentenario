@@ -24,7 +24,7 @@ La interfaz calcula en segundo plano las corridas y comparaciones que requieren 
 ## Demostración
 
 1. Seleccione **2 — Light rain (10 mm/h)**, duración **120 min** e intervalo **1 min**. Pulse **Iniciar**.
-2. Active **Solo sobrecargas**, seleccione **P25** y pulse **Ir al pico**. En el minuto 51, la ficha y la gráfica muestran **227,70 % de demanda** y **100,00 % de uso transportado**.
+2. Busque **P25** y pulse **Ir al pico**. En el minuto 51, la ficha y la gráfica muestran **227,70 % de demanda** y **100,00 % de uso transportado**. La tabla muestra los máximos observados hasta el minuto del reloj. La columna **Mapa** refleja el color de cada tubería según la vista del grafo.
 3. Active **Conexiones** para ver los tramos aguas arriba y aguas abajo. Haz clic sobre la gráfica o mueve la línea de tiempo para consultar otro instante. Si la demanda es muy alta, desmarca **Demanda** para ver mejor el transporte y el límite de capacidad.
 4. Abra **Comparación** desde la barra lateral, escoja **2** y **5** y pulse **Comparar**. Revise los volúmenes descargados y retenidos además de los picos. Abra **Reportes** y exporte la última simulación.
 5. Consulte el balance en el TXT y filtre el historial CSV por **P25** y paso **51**. La fila corresponde al instante que muestra la ficha. En esta corrida, 15 tuberías tienen picos de demanda superiores a su capacidad.

@@ -92,6 +92,57 @@ def test_peak_synchronizes_graph_chart_and_inspector(window):
     assert window.series.readings["requested"].text() == window.inspect_values["requested"].text()
 
 
+def test_table_and_chart_reveal_results_up_to_the_current_minute(window):
+    from PySide6.QtCore import Qt
+    from bicentenario.model.algorithms.critical_pipes import critical_pipes
+
+    window.duration.setText("120")
+    window.start.click()
+    window.pause.click()
+    window.search.setText("P25")
+    window.search.returnPressed.emit()
+    index = window._table_row("P25")
+    assert window.table.item(index, 1).text() == "0.00"
+    assert list(window.series.requested.getData()[0]) == [0.0]
+    first_cell = window.table.item(0, 0)
+
+    for step in (50, 51, 20, 120, 0):
+        window.slider.setValue(step)
+        expected = critical_pipes(list(window.history)[:step + 1])
+        assert window._ranking_rows == expected
+        assert window.series.requested.getData()[0][-1] == step
+        assert window.series.transported.getData()[0][-1] == step
+        assert window.table.item(0, 0) is first_cell
+        for index, row in enumerate(expected):
+            color = window.network.canvas.pipe_color(row.pipe_id)
+            assert window.table.item(index, 4).data(Qt.ItemDataRole.UserRole) == color
+
+    window.slider.setValue(51)
+    index = window._table_row("P25")
+    old_color = window.table.item(index, 4).data(Qt.ItemDataRole.UserRole)
+    mode = window.network.view_mode
+    mode.setCurrentIndex(mode.findData("demand"))
+    new_color = window.table.item(index, 4).data(Qt.ItemDataRole.UserRole)
+    assert old_color != new_color == window.network.canvas.pipe_color("P25")
+    window.only_overloaded.setChecked(True)
+    assert window._table_row("P25") is not None
+    window.reset.click()
+    assert window.table.rowCount() == 0
+    assert list(window.series.requested.getData()[0]) == [0.0]
+
+
+def test_new_wet_pipes_do_not_shift_pulses_already_in_motion(window):
+    canvas = window.network.canvas
+    pulse = canvas._pipes["P25"].pulse
+    canvas._wet = ("P25",)
+    canvas._move_pulses()
+    position = pulse.pos()
+
+    canvas._wet = ("P1", "P25")
+    canvas._move_pulses()
+    assert pulse.pos() == position
+
+
 def test_qt_excel_load_plot_seek_pause_and_resume(window, qt_app, monkeypatch):
     from PySide6.QtCore import QPointF, Qt
     from PySide6.QtTest import QTest

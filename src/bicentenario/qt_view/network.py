@@ -34,6 +34,7 @@ class PipeDrawing:
     capacity: float
     length: float
     center: QPointF
+    phase_offset: float
 
     def pulse_position(self, phase: float) -> QPointF:
         return self.route.pointAtPercent(self.route.percentAtLength((0.06 + 0.88 * phase) * self.length))
@@ -72,6 +73,7 @@ class NetworkCanvas(QGraphicsView):
     pipe_selected = Signal(object)
     node_selected = Signal(str)
     viewport_changed = Signal()
+    overview_changed = Signal()
     DOMAIN = QRectF(0, 0, 1120, 490)
     PIPE_CLICK_RADIUS = 7
     MAX_ZOOM = 5.0
@@ -80,6 +82,7 @@ class NetworkCanvas(QGraphicsView):
         super().__init__(parent)
         self.setScene(QGraphicsScene(self))
         self.setSceneRect(self.DOMAIN)
+        self.setCacheMode(QGraphicsView.CacheModeFlag.CacheBackground)
         self.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.TextAntialiasing)
         self.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
         self.setTransformationAnchor(QGraphicsView.ViewportAnchor.NoAnchor)
@@ -102,6 +105,7 @@ class NetworkCanvas(QGraphicsView):
         self._phase = 0.0
         self._last_tick = 0.0
         self.timer = QTimer(self, interval=32)
+        self.timer.setTimerType(Qt.TimerType.PreciseTimer)
         self.timer.timeout.connect(self._animate)
         self.camera = QVariantAnimation(self)
         self.camera.setDuration(260)
@@ -146,6 +150,7 @@ class NetworkCanvas(QGraphicsView):
             line_path = QPainterPath(points[0])
             for point in points[1:]:
                 line_path.lineTo(point)
+            line_path.setCachingEnabled(True)
             item = self.scene().addPath(line_path)
             end = points[-1]
             base = _toward(end, points[-2], 9)
@@ -165,6 +170,7 @@ class NetworkCanvas(QGraphicsView):
             center = line_path.pointAtPercent(line_path.percentAtLength(length / 2)) if length else points[0]
             self._pipes[pipe.id] = PipeDrawing(
                 item, arrow, halo, pulse, line_path, a, b, pipe.qmax, length, center,
+                len(self._pipes) * 0.17 % 1.0,
             )
             self._paint_pipe(pipe.id, palette.IDLE_PIPE)
         routes = {pipe_id: drawing.route for pipe_id, drawing in self._pipes.items()}
@@ -206,6 +212,7 @@ class NetworkCanvas(QGraphicsView):
             self._node_selection.setPos(center)
             if reveal:
                 self._move_camera(center, max(self.transform().m11(), self.fit_scale * 1.65))
+        self.overview_changed.emit()
 
     def _paint_pipe(self, pipe_id, color):
         drawing = self._pipes[pipe_id]
@@ -213,6 +220,9 @@ class NetworkCanvas(QGraphicsView):
         drawing.line.setPen(pen)
         drawing.arrow.setBrush(QColor(color))
         self._colors[pipe_id] = color
+
+    def pipe_color(self, pipe_id):
+        return self._colors.get(pipe_id, palette.IDLE_PIPE)
 
     def show_frame(self, frame):
         self._frame = frame
@@ -236,6 +246,7 @@ class NetworkCanvas(QGraphicsView):
         self._place_pulses()
 
     def _update_pipe_colors(self, mode):
+        changed = False
         for pipe_id, drawing in self._pipes.items():
             if mode == "peaks":
                 peak, _ = self._peaks[pipe_id]
@@ -248,6 +259,9 @@ class NetworkCanvas(QGraphicsView):
                 color = palette.IDLE_PIPE
             if self._colors.get(pipe_id) != color:
                 self._paint_pipe(pipe_id, color)
+                changed = True
+        if changed:
+            self.overview_changed.emit()
 
     def select_pipe(self, pipe_id, upstream=(), downstream=(), *, reveal=False):
         self._selected = pipe_id
@@ -270,6 +284,7 @@ class NetworkCanvas(QGraphicsView):
             if not interior.contains(self.mapFromScene(point)):
                 self._move_camera(point, self.transform().m11())
         self.viewport().update()
+        self.overview_changed.emit()
 
     def drawForeground(self, painter, _rect):
         drawing = self._pipes.get(self._selected)
@@ -367,7 +382,8 @@ class NetworkCanvas(QGraphicsView):
 
     def _animate(self):
         now = monotonic()
-        self._phase = (self._phase + (now - self._last_tick) / 1.15) % 1.0
+        elapsed = min(now - self._last_tick, 2 * self.timer.interval() / 1000)
+        self._phase = (self._phase + elapsed / 1.15) % 1.0
         self._last_tick = now
         self._move_pulses()
 
@@ -379,9 +395,9 @@ class NetworkCanvas(QGraphicsView):
             self._move_pulses()
 
     def _move_pulses(self):
-        for index, pipe_id in enumerate(self._wet):
+        for pipe_id in self._wet:
             drawing = self._pipes[pipe_id]
-            drawing.pulse.setPos(drawing.pulse_position((self._phase + index * 0.17) % 1.0))
+            drawing.pulse.setPos(drawing.pulse_position((self._phase + drawing.phase_offset) % 1.0))
 
     def fit_network(self):
         self.camera.stop()
@@ -514,9 +530,11 @@ class MiniMap(QGraphicsView):
         self.setToolTip("Haz clic o arrastra para desplazar el grafo")
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setViewportUpdateMode(QGraphicsView.ViewportUpdateMode.NoViewportUpdate)
         self.setBackgroundBrush(QColor(palette.SHEET))
         self.setRenderHint(QPainter.RenderHint.Antialiasing)
         main.viewport_changed.connect(self.viewport().update)
+        main.overview_changed.connect(self.viewport().update)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)

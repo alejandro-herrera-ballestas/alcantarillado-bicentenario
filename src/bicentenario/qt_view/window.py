@@ -7,7 +7,7 @@ from copy import copy
 from pathlib import Path
 
 from PySide6.QtCore import QSignalBlocker, Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QKeySequence, QPalette, QShortcut
+from PySide6.QtGui import QBrush, QColor, QFont, QIcon, QKeySequence, QPalette, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QCheckBox, QComboBox, QFileDialog, QFormLayout, QGridLayout,
     QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMainWindow, QMessageBox, QProgressDialog, QPushButton,
@@ -21,10 +21,10 @@ from bicentenario.controller.simulation_controller import PlaybackController, Pl
 from bicentenario.errors import BicentenarioError, InputValidationError
 from bicentenario.io.records import Severity
 from bicentenario.io.validators import validate_simulation_params
-from bicentenario.model.algorithms.critical_pipes import critical_pipes
 from bicentenario.qt_view import palette as p
 from bicentenario.qt_view.chrome import DesktopStyle, NavigationButton, Surface, action as _button, heading, label_style
 from bicentenario.qt_view.network import NetworkPanel
+from bicentenario.qt_view.peak_timeline import PeakTimeline
 from bicentenario.qt_view.pdf_report import save_pdf
 from bicentenario.qt_view.plots import ComparisonPanel, FlowPlot
 from bicentenario.qt_view.simulation_job import SimulationJob
@@ -74,6 +74,9 @@ class SewerWindow(QMainWindow):
         self.history = self.frame = self.selected = self.selected_node = None
         self._peaks = []
         self._peak_index = {}
+        self._peak_timeline = None
+        self._ranking_rows = []
+        self._swatches = {}
         self._job = self._progress = None
         self._close_after_job = False
         self._build()
@@ -172,24 +175,31 @@ class SewerWindow(QMainWindow):
         results.addWidget(self.series)
         ranking, rank_layout = _card()
         rank_head = QHBoxLayout()
-        rank_head.addWidget(heading("Picos de demanda"), 1)
+        rank_head.addWidget(heading("Demanda hasta ahora"), 1)
         self.only_overloaded = QCheckBox("Solo sobrecargas")
         self.only_overloaded.toggled.connect(self._fill_ranking)
         rank_head.addWidget(self.only_overloaded)
         self.peak_button = _button("Ir al pico", self._go_to_peak, icon="chart-line")
+        self.peak_button.setToolTip("Saltar al pico de demanda de la tubería en todo el escenario.")
         rank_head.addWidget(self.peak_button)
         rank_layout.addLayout(rank_head)
-        self.table = QTableWidget(0, 4)
-        self.table.setHorizontalHeaderLabels(["Tubería", "Máx. (%)", "Min. pico", "Estado"])
+        self.table = QTableWidget(0, 5)
+        self.table.setHorizontalHeaderLabels(["Tubería", "Máx. (%)", "Min. pico", "Estado", "Mapa"])
+        self.table.horizontalHeaderItem(1).setToolTip("Mayor demanda observada hasta el instante consultado.")
+        self.table.horizontalHeaderItem(4).setToolTip("Color actual de la tubería en la vista elegida del grafo.")
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.setAlternatingRowColors(True)
         self.table.verticalHeader().hide()
-        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-        self.table.horizontalHeader().setStretchLastSection(True)
+        header = self.table.horizontalHeader()
+        header.setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
+        header.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+        for column, sample in ((0, "Tubería"), (1, "Máx. (%)"), (2, "Min. pico"), (4, "Mapa")):
+            self.table.setColumnWidth(column, header.fontMetrics().horizontalAdvance(sample) + 14)
         self.table.itemSelectionChanged.connect(self._table_selected)
         self.table.cellDoubleClicked.connect(self._go_to_peak)
+        self.network.view_mode.currentIndexChanged.connect(self._update_ranking_colors)
         rank_layout.addWidget(self.table)
         results.addWidget(ranking)
         results.setSizes([480, 450])
@@ -391,6 +401,7 @@ class SewerWindow(QMainWindow):
         self.history = self.frame = self.selected = self.selected_node = None
         self._peaks.clear()
         self._peak_index.clear()
+        self._peak_timeline = None
         self.scenario.clear()
         self.network.canvas.set_network({}, [], (), ())
         self.network.set_peaks((), None)
@@ -436,22 +447,23 @@ class SewerWindow(QMainWindow):
 
         def operation(model, on_step):
             history = model.run_simulation(scenario, params, on_step=on_step)
-            return model.last_run, critical_pipes(history)
+            return model.last_run, PeakTimeline(history)
 
         self._run_job(params, 1, "Calculando la simulación…", operation, self._accept_run)
 
     def _accept_run(self, result):
-        run, self._peaks = result
+        run, self._peak_timeline = result
         self.app.last_run = run
         self.history = run.history
+        self._peaks = self._peak_timeline.at(len(self.history) - 1)
         self.report_destination.clear()
         self._peak_index = {row.pipe_id: row for row in self._peaks}
         with QSignalBlocker(self.slider):
             self.slider.setRange(0, len(self.history) - 1)
         self.series.set_series(self.history, self.app.pipe(self.selected))
-        self._fill_ranking()
         self.playback.load(self.history)
         self.network.set_peaks(self._peaks, self.history)
+        self._update_ranking_colors()
         self.playback.start()
 
     def _compare(self, scenario_a, scenario_b, params, show_result, show_error):
@@ -524,6 +536,7 @@ class SewerWindow(QMainWindow):
         self.clock.setText(f"{frame.time_min:g} min  ·  paso {step} de {self.playback.last_step}")
         self.network.canvas.show_frame(frame)
         self.series.set_frame(frame)
+        self._fill_ranking()
         overloads = sum(state.demand_pct > 100 + 1e-9 for state in frame.pipes.values())
         self.summary.setText(
             f"{overloads} de {len(frame.pipes)} tuberías con demanda >100 %\n"
@@ -668,23 +681,69 @@ class SewerWindow(QMainWindow):
             widget.setText(values.get(field, "—"))
 
     def _fill_ranking(self):
-        rows = [row for row in self._peaks if row.overloaded or not self.only_overloaded.isChecked()]
+        rows = []
+        if self._peak_timeline is not None and self.frame is not None:
+            rows = self._peak_timeline.at(self.frame.step)
+        if self.only_overloaded.isChecked():
+            rows = [row for row in rows if row.overloaded]
+        if rows == self._ranking_rows:
+            self._update_ranking_colors()
+            return
+        previous_rows, self._ranking_rows = self._ranking_rows, rows
+        scroll = self.table.verticalScrollBar()
+        previous_scroll = scroll.value()
+        previous_row = self._table_row(self.selected)
+        follow_selection = previous_row is not None and self.table.viewport().rect().intersects(
+            self.table.visualItemRect(self.table.item(previous_row, 0))
+        )
+        warning = QBrush(QColor(p.WARNING))
         with QSignalBlocker(self.table):
-            self.table.setRowCount(len(rows))
+            if self.table.rowCount() != len(rows):
+                self.table.setRowCount(len(rows))
             for index, row in enumerate(rows):
+                if index < len(previous_rows) and row == previous_rows[index]:
+                    continue
                 time = self.history.get_at(row.peak_step).time_min
                 for col, label in enumerate((row.pipe_id, f"{row.max_utilization_pct:.2f}", f"{time:g}", row.label)):
-                    item = QTableWidgetItem(label)
-                    if col in (1, 2):
-                        item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-                    if row.overloaded:
-                        item.setForeground(QColor(p.WARNING))
-                    self.table.setItem(index, col, item)
-            self.table.clearSelection()
+                    item = self.table.item(index, col)
+                    if item is None:
+                        item = QTableWidgetItem()
+                        if col in (1, 2):
+                            item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                        self.table.setItem(index, col, item)
+                    if item.text() != label:
+                        item.setText(label)
+                    item.setForeground(warning if row.overloaded else QBrush())
+                if self.table.item(index, 4) is None:
+                    self.table.setItem(index, 4, QTableWidgetItem())
             visible_row = self._table_row(self.selected)
             if visible_row is not None:
                 self.table.selectRow(visible_row)
+            else:
+                self.table.clearSelection()
+            scroll.setValue(previous_scroll)
+            if follow_selection and visible_row is not None:
+                self.table.scrollToItem(self.table.item(visible_row, 0))
+        self._update_ranking_colors()
         self.peak_button.setEnabled(self.selected in self._peak_index)
+
+    def _update_ranking_colors(self):
+        for index, row in enumerate(self._ranking_rows):
+            item = self.table.item(index, 4)
+            color = self.network.canvas.pipe_color(row.pipe_id)
+            if item.data(Qt.ItemDataRole.UserRole) == color:
+                continue
+            if color not in self._swatches:
+                swatch = QPixmap(13, 13)
+                swatch.fill(QColor(color))
+                icon = QIcon(swatch)
+                icon.addPixmap(swatch, QIcon.Mode.Selected)
+                self._swatches[color] = icon
+            name = next((level.label for level in LEVELS if level.color == color), "Sin sobrecarga en el escenario")
+            item.setIcon(self._swatches[color])
+            item.setData(Qt.ItemDataRole.UserRole, color)
+            item.setData(Qt.ItemDataRole.AccessibleTextRole, name)
+            item.setToolTip(f"{name} en el grafo")
 
     def _table_row(self, pipe_id):
         return next((row for row in range(self.table.rowCount()) if self.table.item(row, 0).text() == pipe_id), None)
@@ -699,6 +758,9 @@ class SewerWindow(QMainWindow):
         row = self._peak_index.get(self.selected)
         if row is not None:
             self._seek(row.peak_step)
+            index = self._table_row(self.selected)
+            if index is not None:
+                self.table.scrollToItem(self.table.item(index, 0))
             self.network.canvas.center_selection()
 
     def _seek_time(self, time):
