@@ -1,10 +1,4 @@
-"""Exportador TXT/CSV del reporte de resultados (RF12, Parte A).
-
-No importa Tkinter ni controladores: solo recibe el historial (de Persona B),
-el grafo/dataset (de Persona C) y los resultados calculados por los algoritmos
-de la Parte A. Así se puede llamar tanto desde la interfaz como desde una
-prueba o un script.
-"""
+"""Exporta caudales, utilización y balance volumétrico a TXT y CSV."""
 
 from __future__ import annotations
 

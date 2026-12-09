@@ -1,25 +1,4 @@
-"""Estado instantáneo e historial de la simulación 
-
-Define:
-* :class:`PipeState` / :class:`NodeState` — estado de una tubería y de un pozo
-  en un instante (caudal, utilización, sobrecarga y volumen; S12).
-* :class:`Snapshot` — estado completo de la red en un paso. Se comporta como
-  un **mapeo ``pipe_id -> utilización (%)``** para que ``PlaybackController`` y
-  la vista lo consuman sin adaptaciones (contrato verificado en
-  ``controller/simulation_controller.py`` y ``view/main_window.py``).
-* :class:`SimulationHistory` — historial de snapshots apoyado en la
-  ``DoublyLinkedList`` de Persona A, con navegación temporal (``get_at``,
-  ``anterior``, ``siguiente``, ``reiniciar``) y la tabla de tuberías críticas
-  (RF10).
-
-Contrato mínimo esperado de la ``DoublyLinkedList`` de Persona A
-(``model/structures/doubly_linked_list.py``): ``append(item)`` (o
-``push_back`` / ``add_last`` / ``insert_last``), ``__len__`` y ``__iter__`` en
-orden de inserción. El adaptador :class:`_DllAdapter` normaliza esas variantes;
-mientras Persona A no entregue su implementación, el historial puede
-construirse con cualquier objeto que cumpla el protocolo
-:class:`DoublyLinkedListLike` (útil para pruebas).
-"""
+"""Estados hidráulicos por paso e historial sobre una lista doblemente enlazada."""
 
 from __future__ import annotations
 
@@ -184,16 +163,7 @@ _APPEND_METHODS = ("append", "push_back", "add_last", "insert_last")
 
 
 class _DllAdapter:
-    """Adapta la ``DoublyLinkedList`` de Persona A al contrato del historial.
-
-    Persona A aún no ha publicado su implementación, así que se aceptan los
-    nombres habituales para insertar al final (``append``, ``push_back``,
-    ``add_last`` o ``insert_last``) y se usa ``__iter__`` (o ``to_list``) para
-    recorrer. Si el recorrido devuelve los **nodos** en lugar de los elementos,
-    :meth:`_unwrap` extrae el snapshot de los atributos habituales (``value``,
-    ``data`` o ``item``). Si su API final difiere, basta con ampliar estas
-    tuplas.
-    """
+    """Normaliza la inserción y extrae el snapshot cuando se itera sobre nodos."""
 
     def __init__(self, linked_list: object) -> None:
         self._linked = linked_list
@@ -246,7 +216,7 @@ class _DllAdapter:
 
 
 def _default_storage() -> DoublyLinkedListLike:
-    """Crea la ``DoublyLinkedList`` de Persona A, si ya está disponible."""
+    """Crea la lista doblemente enlazada para el historial."""
     try:
         from bicentenario.model.structures.doubly_linked_list import DoublyLinkedList
     except ImportError as exc:

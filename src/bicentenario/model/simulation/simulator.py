@@ -155,8 +155,7 @@ class Simulator:
     ) -> None:
         """Valida los datos y precalcula topología, tránsitos y capacidades.
 
-        ``queue_factory`` y ``history_factory`` permiten sustituir la ``Queue``
-        y el historial de Persona A (útil mientras no estén implementados).
+        ``queue_factory`` y ``history_factory`` permiten inyectar colas e historiales en pruebas.
         ``graph`` permite reutilizar un ``DirectedGraph`` ya construido; si se
         omite, se construye uno con los registros del dataset.
         """
