@@ -7,13 +7,16 @@ from pathlib import Path
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
+if __package__ in (None, ""):
+    sys.path.insert(0, str(ROOT / "src"))
+    from hidraulica_provisional import crear_proveedor
+else:
+    from .hidraulica_provisional import crear_proveedor
 
 from bicentenario.controller.app_controller import AppController
 from bicentenario.errors import BicentenarioError
 from bicentenario.io.validators import validate_simulation_params
 from bicentenario.view.color_scale import legend_entries
-from hidraulica_provisional import crear_proveedor
 
 
 def point(xy):
@@ -47,16 +50,36 @@ def network(app):
 
 
 def run_history(app, scenario, params):
-    history = app.run_simulation(scenario, params)
-    read_hydraulics = crear_proveedor(app.dataset, params.step_min)
+    app.run_simulation(scenario, params)
+    return serialize_run(app)
+
+
+def serialize_run(app):
+    run = app.last_run
+    read_hydraulics = crear_proveedor(app.dataset, run.params.step_min)
     frames = []
-    for snapshot in history:
+    for snapshot in run.history:
         pipes, nodes = read_hydraulics(snapshot)
         frames.append({"time_min": snapshot.time_min, "pipes": pipes, "nodes": nodes})
     return {
-        "scenario": asdict(app.last_run.scenario),
+        "scenario": asdict(run.scenario),
         "discharge_peak": asdict(app.last_discharge_peak()),
         "frames": frames,
+    }
+
+
+def viewer_session(app, step=0, selected=None, color_mode="transported"):
+    run = app.last_run
+    return {
+        "network": network(app),
+        "has_run": run is not None,
+        "run": serialize_run(app) if run is not None else None,
+        "dataset": app.dataset.origin,
+        "duration": str(run.params.duration_min) if run is not None else "",
+        "interval": str(run.params.step_min) if run is not None else "",
+        "step": step,
+        "selected": selected,
+        "color_mode": color_mode,
     }
 
 
@@ -94,7 +117,7 @@ def execute(args):
     return run_history(app, args.scenario, params)
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("load", "run", "compare", "report", "max-flow", "max-flow-intervention"))
     parser.add_argument("--dataset", default=str(ROOT / "data/DataSetBicentenario.xlsx"))
@@ -107,13 +130,20 @@ def main():
     parser.add_argument("--compare-b")
     parser.add_argument("--pipe", default="")
     parser.add_argument("--capacity", default="")
+    parser.add_argument("--output-json", type=Path)
+    args = parser.parse_args(argv)
+    status = 0
     try:
-        result = execute(parser.parse_args())
-        print(json.dumps(result, ensure_ascii=True, allow_nan=False))
+        result = execute(args)
+        payload = json.dumps(result, ensure_ascii=True, allow_nan=False)
     except (BicentenarioError, OSError, ValueError, TypeError) as exc:
-        print(json.dumps({"error": str(exc)}, ensure_ascii=True))
-        return 1
-    return 0
+        payload = json.dumps({"error": str(exc)}, ensure_ascii=True)
+        status = 1
+    if args.output_json is None:
+        print(payload)
+    else:
+        args.output_json.write_text(payload, encoding="utf-8")
+    return status
 
 
 if __name__ == "__main__":

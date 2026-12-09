@@ -4,6 +4,17 @@ Abre `Maqueta_Bicentenario.blend` en Blender 4.5 LTS para inspeccionar o editar 
 
 ## Abrir el visor
 
+En Qt, **Simulación → Ver en 3D** abre el visor con la red cargada. Si hay una
+corrida, se copia su historial y se abre en el instante que muestra Qt.
+**Actualizar vista 3D** envía la red y el instante actuales a la misma ventana.
+
+Para generar el ejecutable, abre el proyecto Unity y elige
+**Bicentenario → Compilar visor Windows**. Qt busca
+`visualizacion_3d/unity/Build/Bicentenario.exe`. Si guardas la compilación en
+otra carpeta, define `BICENTENARIO_VIEWER` con la ruta del ejecutable.
+
+### Abrir desde el editor de Unity
+
 1. Añade la carpeta `visualizacion_3d/unity` en Unity Hub y ábrela con Unity 6.3 LTS.
 2. Selecciona **Bicentenario → Abrir maqueta**. El editor crea la escena y entra en modo de juego.
 3. Selecciona una lluvia con las flechas y pulsa **Iniciar**. Puedes pausar y arrastrar el tiempo, o buscar `P12` y acercarte al tramo. Usa botón derecho para orbitar, botón central para desplazar y rueda para acercar.

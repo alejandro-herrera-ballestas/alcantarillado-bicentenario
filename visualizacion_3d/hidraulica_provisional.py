@@ -29,6 +29,8 @@ def crear_proveedor(dataset, step_min):
                 "id": pipe.id,
                 "utilization": state.utilization_pct,
                 "offered_m3_s": state.flow,
+                "transported_m3_s": state.transported_m3_s,
+                "transported_utilization": state.transported_utilization_pct(pipe.qmax),
                 "depth_fraction": levels[pipe.id],
                 # Escala visual del exceso instantáneo respecto de la capacidad.
                 "spill_strength": min(1.0, max(0.0, (state.flow - pipe.qmax) / pipe.qmax)),

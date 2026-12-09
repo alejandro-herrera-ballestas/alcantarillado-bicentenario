@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import json
+import os
 import sys
 from copy import copy
 from pathlib import Path
 
-from PySide6.QtCore import QSignalBlocker, Qt, QTimer
+from PySide6.QtCore import QIODevice, QProcess, QProcessEnvironment, QSaveFile, QSignalBlocker, QTemporaryDir, Qt, QTimer
 from PySide6.QtGui import QBrush, QColor, QFont, QIcon, QKeySequence, QPalette, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QGridLayout,
@@ -79,6 +81,10 @@ class SewerWindow(QMainWindow):
         self._swatches = {}
         self._job = self._progress = None
         self._close_after_job = False
+        self._viewer_process = QProcess(self)
+        self._viewer_process.errorOccurred.connect(self._viewer_error)
+        self._viewer_process.finished.connect(self._viewer_finished)
+        self._viewer_session_dir = None
         self._build()
         self._update_controls(PlaybackState.EMPTY)
         if default_data and default_data.is_file():
@@ -166,6 +172,12 @@ class SewerWindow(QMainWindow):
         network_area = QWidget()
         network_layout = QVBoxLayout(network_area)
         network_layout.setContentsMargins(0, 0, 0, 0)
+        viewer_controls = QHBoxLayout()
+        viewer_controls.addStretch()
+        self.viewer_button = _button("Ver en 3D", lambda: self._safe(self._open_viewer))
+        self.viewer_button.setToolTip("Abre la red y el instante actual en una ventana de Unity.")
+        viewer_controls.addWidget(self.viewer_button)
+        network_layout.addLayout(viewer_controls)
         network_layout.addWidget(self.network, 1)
         study.addWidget(network_area)
 
@@ -381,6 +393,70 @@ class SewerWindow(QMainWindow):
             action()
         except BicentenarioError as exc:
             QMessageBox.warning(self, "Ciudad Bicentenario", str(exc))
+
+    def _open_viewer(self):
+        from visualizacion_3d.puente import viewer_session
+
+        root = Path(__file__).resolve().parents[3]
+        packaged = getattr(sys, "frozen", False)
+        default_viewer = (Path(sys.executable).parent / "visor3d/Bicentenario.exe"
+                          if packaged else root / "visualizacion_3d/unity/Build/Bicentenario.exe")
+        executable = Path(os.environ.get("BICENTENARIO_VIEWER", default_viewer)).resolve()
+        running = self._viewer_process.state() != QProcess.ProcessState.NotRunning
+        if not running and not executable.is_file():
+            hint = ("Vuelve a extraer la distribución completa." if packaged else
+                    "En Unity, usa Bicentenario → Compilar visor Windows.")
+            raise InputValidationError(f"El ejecutable 3D no está disponible. {hint}")
+        if self._viewer_session_dir is None:
+            self._viewer_session_dir = QTemporaryDir()
+        directory = self._viewer_session_dir
+        if not directory.isValid():
+            raise InputValidationError("No se pudo preparar la carpeta temporal del visor 3D.")
+        session = Path(directory.filePath("sesion.json"))
+        payload = viewer_session(self.app, self.frame.step if self.frame is not None else 0,
+                                 self.selected, self.network.canvas.color_mode)
+        contents = json.dumps(payload, ensure_ascii=True, allow_nan=False).encode("utf-8")
+        output = QSaveFile(str(session))
+        if not output.open(QIODevice.OpenModeFlag.WriteOnly):
+            raise InputValidationError(f"No se pudo preparar la sesión 3D. {output.errorString()}")
+        if output.write(contents) != len(contents) or not output.commit():
+            raise InputValidationError(f"No se pudo guardar la sesión 3D. {output.errorString()}")
+        if running:
+            self.statusBar().showMessage("Sesión 3D actualizada.", 4000)
+            return
+        environment = QProcessEnvironment.systemEnvironment()
+        environment.insert("BICENTENARIO_ROOT", str(root))
+        environment.insert("BICENTENARIO_PYTHON", sys.executable)
+        environment.insert("BICENTENARIO_SESSION", str(session))
+        if packaged:
+            environment.insert("BICENTENARIO_BRIDGE", sys.executable)
+            environment.insert("PYINSTALLER_RESET_ENVIRONMENT", "1")
+        self._viewer_process.setProcessEnvironment(environment)
+        self._viewer_process.setWorkingDirectory(str(root))
+        self.viewer_button.setText("Actualizar vista 3D")
+        arguments = ["-screen-fullscreen", "0"]
+        if packaged and sys.platform == "win32":
+            # Unity debe cargar sus propias DLL, fuera del directorio del intérprete congelado.
+            from ctypes import windll
+
+            windll.kernel32.SetDllDirectoryW(None)
+            try:
+                self._viewer_process.start(str(executable), arguments)
+                self._viewer_process.waitForStarted(1000)
+            finally:
+                windll.kernel32.SetDllDirectoryW(str(sys._MEIPASS))
+        else:
+            self._viewer_process.start(str(executable), arguments)
+
+    def _viewer_error(self, error):
+        if error == QProcess.ProcessError.FailedToStart:
+            self.viewer_button.setText("Ver en 3D")
+            QMessageBox.warning(self, "Visor 3D", self._viewer_process.errorString())
+
+    def _viewer_finished(self, exit_code, _exit_status):
+        self.viewer_button.setText("Ver en 3D")
+        if exit_code != 0:
+            self.statusBar().showMessage(f"El visor 3D se cerró con código {exit_code}.", 6000)
 
     def _open_excel(self):
         path, _ = QFileDialog.getOpenFileName(self, "Abrir Excel", "", "Excel (*.xlsx *.xlsm)")
@@ -604,6 +680,7 @@ class SewerWindow(QMainWindow):
 
     def _update_controls(self, state):
         loaded = self.app.loaded
+        self.viewer_button.setEnabled(loaded)
         idle = self._job is None and state in (PlaybackState.EMPTY, PlaybackState.READY, PlaybackState.FINISHED)
         self.start.setEnabled(loaded and idle)
         self.pause.setEnabled(state is PlaybackState.RUNNING)
@@ -868,6 +945,11 @@ class SewerWindow(QMainWindow):
             event.ignore()
             return
         self.playback.dispose()
+        if self._viewer_process.state() != QProcess.ProcessState.NotRunning:
+            self._viewer_process.terminate()
+            if not self._viewer_process.waitForFinished(350):
+                self._viewer_process.kill()
+                self._viewer_process.waitForFinished(350)
         self.network.canvas.camera.stop()
         self.network.canvas.timer.stop()
         super().closeEvent(event)

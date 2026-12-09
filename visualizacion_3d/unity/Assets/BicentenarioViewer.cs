@@ -33,7 +33,12 @@ using UnityEngine.Rendering;
     public ScenarioData[] scenarios;
     public LegendData[] legend;
 }
-[Serializable] internal class PipeFrame { public string id; public float utilization, offered_m3_s, depth_fraction, spill_strength; }
+[Serializable] internal class PipeFrame
+{
+    public string id;
+    public float utilization, offered_m3_s, transported_m3_s, transported_utilization;
+    public float depth_fraction, spill_strength;
+}
 [Serializable] internal class NodeFrame { public string id; public float depth_fraction, spill_strength; }
 [Serializable] internal class FrameData { public float time_min; public PipeFrame[] pipes; public NodeFrame[] nodes; }
 [Serializable] internal class DischargePeakData { public string scenario_id; public float time_min, flow_m3_s; }
@@ -48,6 +53,14 @@ using UnityEngine.Rendering;
 [Serializable] internal class MaxFlowRow { public string id; public float flow_m3_s; public bool in_cut; }
 [Serializable] internal class MaxFlowData : BridgeReply { public float total_m3_s; public MaxFlowRow[] rows; }
 [Serializable] internal class FlowInterventionData : BridgeReply { public float total_m3_s; public string[] cut_ids; }
+[Serializable] internal class ViewerSession
+{
+    public NetworkData network;
+    public RunData run;
+    public bool has_run;
+    public string dataset, duration, interval, selected, color_mode;
+    public int step;
+}
 
 internal sealed class BicentenarioViewer : MonoBehaviour
 {
@@ -77,6 +90,10 @@ internal sealed class BicentenarioViewer : MonoBehaviour
     private float yaw = 26, pitch = 51, zoom = 91, lastTick;
     private int step, scenario = 1, other = 4;
     private bool moving, busy, surface, minimap = true;
+    private string sessionFile;
+    private DateTime sessionModified;
+    private float nextSessionCheck;
+    private bool transportedColors;
     private float SidebarWidth => Mathf.Min(374, Screen.width * .43f);
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -106,14 +123,63 @@ internal sealed class BicentenarioViewer : MonoBehaviour
         if (string.IsNullOrWhiteSpace(root))
             root = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..", ".."));
         dataset = Path.Combine(root, "data", "DataSetBicentenario.xlsx");
-        reportFolder = Path.Combine(root, "visualizacion_3d", "reportes");
-        await Load();
+        reportFolder = string.IsNullOrEmpty(Environment.GetEnvironmentVariable("BICENTENARIO_BRIDGE"))
+            ? Path.Combine(root, "visualizacion_3d", "reportes")
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+                           "Ciudad Bicentenario", "Reportes");
+        sessionFile = Environment.GetEnvironmentVariable("BICENTENARIO_SESSION");
+        if (string.IsNullOrEmpty(sessionFile)) await Load();
+        else
+        {
+            Application.runInBackground = true;
+            RefreshSession();
+        }
+    }
+
+    private void RefreshSession()
+    {
+        try
+        {
+            DateTime modified = File.GetLastWriteTimeUtc(sessionFile);
+            if (modified == sessionModified || !File.Exists(sessionFile)) return;
+            ViewerSession session = JsonUtility.FromJson<ViewerSession>(File.ReadAllText(sessionFile));
+            if (session == null || session.network == null ||
+                (session.has_run && (session.run == null || session.run.frames == null || session.run.frames.Length == 0)))
+                throw new InvalidDataException("La sesión de escritorio está incompleta.");
+            SetNetwork(session.network, session.dataset);
+            dataset = session.dataset;
+            transportedColors = session.color_mode == "transported";
+            if (session.has_run)
+            {
+                run = session.run;
+                duration = runDuration = session.duration;
+                interval = runInterval = session.interval;
+                int choice = Array.FindIndex(data.scenarios, item => item.id == run.scenario.id);
+                if (choice >= 0) scenario = choice;
+                SetStep(session.step);
+            }
+            if (!string.IsNullOrEmpty(session.selected) && pipes.ContainsKey(session.selected))
+                SelectPipe(session.selected, false);
+            status = "Sesión de escritorio sincronizada";
+            UnityEngine.Debug.Log($"Sesión de escritorio sincronizada. Tuberías: {data.pipes.Length}. Paso: {step}.");
+            sessionModified = modified;
+        }
+        catch (Exception error)
+        {
+            if (status != error.Message) UnityEngine.Debug.LogWarning(error.ToString());
+            status = error.Message;
+        }
     }
 
     private void Update()
     {
         if (!viewerCamera) return;
         float unscaled = Time.unscaledTime;
+        if (!string.IsNullOrEmpty(sessionFile) && !busy && unscaled >= nextSessionCheck)
+        {
+            nextSessionCheck = unscaled + .5f;
+            RefreshSession();
+        }
         if (moving && run != null && unscaled - lastTick >= .22f)
         {
             lastTick = unscaled;
@@ -160,32 +226,39 @@ internal sealed class BicentenarioViewer : MonoBehaviour
         await Perform(async () =>
         {
             NetworkData result = await Call<NetworkData>("load", "--dataset", path);
-            if (result.schema != 1 || result.scenarios.Length == 0)
-                throw new InvalidDataException("El puente devolvió una red incompatible.");
-            var next = new NetworkScene(result);
-            model?.Dispose();
-            model = next;
-            data = result;
-            pipes = result.pipes.ToDictionary(pipe => pipe.id);
-            palette = data.legend.Select(entry =>
-            {
-                ColorUtility.TryParseHtmlString(entry.color, out Color tint);
-                return tint;
-            }).ToArray();
-            scenario = Mathf.Clamp(1, 0, data.scenarios.Length - 1);
-            other = data.scenarios.Length - 1;
-            loadedDataset = path;
-            run = null;
-            comparison = null;
-            maxFlow = null;
-            intervention = null;
-            interventionPipe = interventionCapacity = "";
-            selected = null;
-            surface = false;
-            step = 0;
-            Fit();
-            status = $"{data.pipes.Length} tuberías · {data.nodes.Length} pozos";
+            SetNetwork(result, path);
         });
+    }
+
+    private void SetNetwork(NetworkData result, string path)
+    {
+        if (result.schema != 1 || result.scenarios.Length == 0)
+            throw new InvalidDataException("El puente devolvió una red incompatible.");
+        var next = new NetworkScene(result);
+        model?.Dispose();
+        model = next;
+        data = result;
+        pipes = result.pipes.ToDictionary(pipe => pipe.id);
+        palette = data.legend.Select(entry =>
+        {
+            ColorUtility.TryParseHtmlString(entry.color, out Color tint);
+            return tint;
+        }).ToArray();
+        scenario = Mathf.Clamp(1, 0, data.scenarios.Length - 1);
+        other = data.scenarios.Length - 1;
+        loadedDataset = path;
+        run = null;
+        comparison = null;
+        maxFlow = null;
+        intervention = null;
+        interventionPipe = interventionCapacity = "";
+        selected = null;
+        surface = false;
+        step = 0;
+        moving = transportedColors = false;
+        peaks.Clear();
+        Fit();
+        status = $"{data.pipes.Length} tuberías · {data.nodes.Length} pozos";
     }
 
     private async Task StartRun()
@@ -273,20 +346,38 @@ internal sealed class BicentenarioViewer : MonoBehaviour
 
     private async Task<T> Call<T>(params string[] args) where T : BridgeReply
     {
+        string bundledBridge = Environment.GetEnvironmentVariable("BICENTENARIO_BRIDGE");
+        var payload = await Task.Run(() => RunBridge(bundledBridge, args));
+        if (payload.Item1.Length == 0)
+            throw new InvalidOperationException(string.IsNullOrEmpty(payload.Item2)
+                ? "El backend terminó sin devolver resultados." : payload.Item2);
+        T value = JsonUtility.FromJson<T>(payload.Item1);
+        if (value == null) throw new InvalidDataException("El backend devolvió datos sin formato JSON.");
+        if (!string.IsNullOrEmpty(value.error)) throw new InvalidOperationException(value.error);
+        return value;
+    }
+
+    private (string, string) RunBridge(string bundledBridge, string[] args)
+    {
+        bool packaged = !string.IsNullOrEmpty(bundledBridge);
         string python = Environment.GetEnvironmentVariable("BICENTENARIO_PYTHON");
-        if (string.IsNullOrWhiteSpace(python))
+        if (!packaged && string.IsNullOrWhiteSpace(python))
         {
             string local = Path.Combine(root, ".venv", "Scripts", "python.exe");
             python = File.Exists(local) ? local : "python";
         }
         string script = Path.Combine(root, "visualizacion_3d", "puente.py");
-        if (!File.Exists(script)) throw new FileNotFoundException("No se encontró el puente Python.", script);
-        string arguments = "-B " + Quote(script) + " " + string.Join(" ", args.Select(Quote));
-        var payload = await Task.Run(() =>
+        if (!packaged && !File.Exists(script))
+            throw new FileNotFoundException("No se encontró el puente Python.", script);
+        string resultFile = packaged ? Path.GetTempFileName() : null;
+        try
         {
+            string arguments = (packaged ? "--bridge " : "-B " + Quote(script) + " ")
+                + string.Join(" ", args.Select(Quote));
+            if (packaged) arguments += " --output-json " + Quote(resultFile);
             var info = new ProcessStartInfo
             {
-                FileName = python, Arguments = arguments, WorkingDirectory = root,
+                FileName = packaged ? bundledBridge : python, Arguments = arguments, WorkingDirectory = root,
                 UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true,
                 CreateNoWindow = true, StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
             };
@@ -300,14 +391,15 @@ internal sealed class BicentenarioViewer : MonoBehaviour
                     process.Kill();
                     throw new TimeoutException("El backend tardó más de dos minutos.");
                 }
-                return (output.GetAwaiter().GetResult().Trim(), errors.GetAwaiter().GetResult().Trim());
+                string stdout = output.GetAwaiter().GetResult();
+                string stderr = errors.GetAwaiter().GetResult();
+                return ((packaged ? File.ReadAllText(resultFile) : stdout).Trim(), stderr.Trim());
             }
-        });
-        if (payload.Item1.Length == 0) throw new InvalidOperationException(payload.Item2);
-        T value = JsonUtility.FromJson<T>(payload.Item1);
-        if (value == null) throw new InvalidDataException("El backend devolvió datos sin formato JSON.");
-        if (!string.IsNullOrEmpty(value.error)) throw new InvalidOperationException(value.error);
-        return value;
+        }
+        finally
+        {
+            if (resultFile != null) File.Delete(resultFile);
+        }
     }
 
     private static string Quote(string text)
@@ -371,7 +463,7 @@ internal sealed class BicentenarioViewer : MonoBehaviour
     {
         if (model == null) return;
         FrameData frame = run == null ? null : run.frames[step];
-        model.Apply(frame, palette, selected, moving);
+        model.Apply(frame, palette, selected, moving, transportedColors);
         model.Weather(run == null || step == 0 ? 0 : run.scenario.intensity_mm_h, moving);
     }
 
@@ -599,7 +691,8 @@ internal sealed class BicentenarioViewer : MonoBehaviour
         if (run != null)
         {
             PipeFrame state = run.frames[step].pipes.First(p => p.id == selected);
-            GUILayout.Label($"Demanda {state.offered_m3_s:F3} m³/s · utilización {state.utilization:F1} %");
+            GUILayout.Label($"Demanda {state.offered_m3_s:F3} m³/s · {state.utilization:F2} %");
+            GUILayout.Label($"Transportado {state.transported_m3_s:F3} m³/s · {state.transported_utilization:F2} %");
             GUILayout.Label($"Altura visual {state.depth_fraction * 100:F0} % del diámetro");
             if (state.spill_strength > 0)
                 GUILayout.Label(data.provisional ? "Rebose simulado por capacidad excedida" : "Rebose en la entrada del tramo");

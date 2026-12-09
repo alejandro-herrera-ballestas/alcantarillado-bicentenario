@@ -366,7 +366,7 @@ internal sealed class NetworkScene
         if (intensity > 0 && !moving) rain.Pause();
     }
 
-    internal void Apply(FrameData frame, Color[] palette, string selected, bool moving)
+    internal void Apply(FrameData frame, Color[] palette, string selected, bool moving, bool transportedColors)
     {
         foreach (PipeVisual view in Pipes.Values)
             foreach (GameObject item in view.waterObjects) item.SetActive(false);
@@ -388,8 +388,9 @@ internal sealed class NetworkScene
         foreach (PipeFrame pipe in frame.pipes)
         {
             PipeVisual view = Pipes[pipe.id];
-            int band = pipe.utilization <= 25 ? 0 : pipe.utilization <= 50 ? 1 :
-                       pipe.utilization <= 75 ? 2 : pipe.utilization <= 100 ? 3 : 4;
+            float percentage = transportedColors ? pipe.transported_utilization : pipe.utilization;
+            int band = percentage <= 25 ? 0 : percentage <= 50 ? 1 :
+                       percentage <= 75 ? 2 : percentage <= 100 ? 3 : 4;
             Tint(view, pipe.id == selected ? Color.Lerp(palette[band], Color.white, .48f) : palette[band]);
             PipeOverflow(view, pipe.spill_strength, moving);
             if (pipe.depth_fraction < .004f) continue;

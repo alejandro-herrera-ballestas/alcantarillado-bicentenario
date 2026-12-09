@@ -55,3 +55,6 @@ python -m pytest -q
 - [Supuestos de la simulación](docs/supuestos.md)
 - [Descripción de estructuras y algoritmos](docs/informe_tecnico/parte_a_estructuras_y_algoritmos.md)
 - Evidencias de la demostración. [Red en el minuto 15](docs/evidencias/01-red-minuto-15.png) · [P25 en el minuto 51](docs/evidencias/02-p25-minuto-51.png) · [Consulta de la PTAR](docs/evidencias/03-nodo-ptar.png) · [Comparación](docs/evidencias/04-comparacion.png) · [Exportación](docs/evidencias/05-reportes.png)
+## Distribución de Windows
+
+En Windows x64, instala el empaquetador con `python -m pip install PyInstaller==6.22.3`. Genera el visor desde **Bicentenario → Compilar visor Windows** en Unity y ejecuta `powershell -File scripts/build_windows.ps1` desde la raíz. El resultado queda en `dist-windows/CiudadBicentenario`. Comparte esa carpeta completa, incluidos `_internal` y `visor3d`, y abre `CiudadBicentenario.exe` después de extraerla.

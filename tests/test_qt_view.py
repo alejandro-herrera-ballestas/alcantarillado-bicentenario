@@ -2,6 +2,7 @@
 
 import csv
 import gc
+import json
 import os
 import sys
 from pathlib import Path
@@ -40,6 +41,50 @@ def window(qt_app):
         view.deleteLater()
         qt_app.sendPostedEvents(view, QEvent.Type.DeferredDelete)
     qt_app.processEvents()
+
+
+def test_3d_session_uses_loaded_network_and_current_snapshot(window, monkeypatch, tmp_path):
+    from PySide6.QtCore import QProcess
+
+    executable = tmp_path / "Bicentenario.exe"
+    executable.touch()
+    monkeypatch.setenv("BICENTENARIO_VIEWER", str(executable))
+    launches = []
+    monkeypatch.setattr(window._viewer_process, "start", lambda *args: launches.append(args))
+    window.viewer_button.click()
+    session_file = Path(window._viewer_session_dir.filePath("sesion.json"))
+    data = json.loads(session_file.read_text(encoding="utf-8"))
+    assert data["run"] is None
+    assert len(data["network"]["pipes"]) == 59
+    assert launches[0][0] == str(executable)
+
+    window.start.click()
+    window._seek(12)
+    window._select("P12")
+    state = window.frame.pipes["P12"]
+    with monkeypatch.context() as running:
+        running.setattr(window._viewer_process, "state", lambda: QProcess.ProcessState.Running)
+        window.viewer_button.click()
+    assert len(launches) == 1
+    data = json.loads(session_file.read_text(encoding="utf-8"))
+    frame = data["run"]["frames"][data["step"]]
+    pipe = next(pipe for pipe in frame["pipes"] if pipe["id"] == "P12")
+    assert data["selected"] == "P12"
+    assert frame["time_min"] == window.frame.time_min
+    assert data["color_mode"] == "transported"
+    assert pipe["utilization"] == state.demand_pct
+    assert pipe["transported_m3_s"] == state.transported_m3_s
+
+
+def test_3d_missing_executable_leaves_qt_network_ready(window, monkeypatch, tmp_path):
+    from PySide6.QtWidgets import QMessageBox
+
+    monkeypatch.setenv("BICENTENARIO_VIEWER", str(tmp_path / "missing.exe"))
+    warnings = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: warnings.append(args[-1]))
+    window.viewer_button.click()
+    assert "Compilar visor Windows" in warnings[0]
+    assert window.app.loaded and window.start.isEnabled()
 
 
 def test_peak_synchronizes_graph_chart_and_inspector(window):
