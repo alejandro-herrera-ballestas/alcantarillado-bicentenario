@@ -350,6 +350,57 @@ def test_qt_can_search_and_click_nodes_and_read_the_current_state(window, qt_app
     assert window.selected == "P25" and window.selected_node is None
 
 
+def test_qt_steps_through_bfs_and_dfs_and_keeps_pipe_connections(window):
+    from PySide6.QtCore import Qt
+
+    from bicentenario.model.algorithms.bfs import bfs
+    from bicentenario.model.algorithms.dfs import dfs
+
+    panel = window.network
+    assert not panel.traversal_start.isEnabled()
+    window.search.setText("nodo 1")
+    window.search.returnPressed.emit()
+    assert panel.traversal_start.isEnabled()
+
+    for algorithm in (bfs, dfs):
+        panel.traversal_algorithm.setCurrentText(algorithm.__name__.upper())
+        assert not panel.traversal_clear.isEnabled()
+        panel.traversal_start.click()
+        expected = algorithm(window.app.graph, "1")
+        rings = panel.canvas._traversal_rings
+        assert not panel.traversal_previous.isEnabled()
+        for step, node in enumerate(expected, start=1):
+            assert panel.traversal_status.text() == f"Origen 1 · Paso {step} de {len(expected)}"
+            assert panel.traversal_sequence.text() == " → ".join(expected[:step])
+            assert {identifier for identifier, ring in rings.items() if ring.isVisible()} == set(expected[:step])
+            assert rings[node].pen().style() == Qt.PenStyle.SolidLine
+            if step > 1:
+                assert rings[expected[step - 2]].pen().style() == Qt.PenStyle.DashLine
+            panel.traversal_next.click()
+        assert not panel.traversal_next.isEnabled()
+        panel.traversal_previous.click()
+        assert not rings[expected[-1]].isVisible()
+
+    panel.connections.setChecked(True)
+    window.search.setText("P25")
+    window.search.returnPressed.emit()
+    assert panel.highlight_source.isVisible()
+    assert rings["1"].isVisible()
+    panel.traversal_clear.click()
+    assert panel.highlight_source.isVisible()
+    assert all(not ring.isVisible() for ring in rings.values())
+
+    window.search.setText("nodo 31")
+    window.search.returnPressed.emit()
+    panel.traversal_start.click()
+    assert panel.traversal_sequence.text() == "31"
+    assert not panel.traversal_next.isEnabled()
+    window.load_data(DATA)
+    assert not panel.traversal_start.isEnabled()
+    assert not panel.traversal_sequence.text()
+    assert all(not ring.isVisible() for ring in panel.canvas._traversal_rings.values())
+
+
 def test_qt_draws_parallel_pipes_as_separately_selectable_routes(window, qt_app):
     from dataclasses import replace
 

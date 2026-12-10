@@ -169,6 +169,7 @@ class SewerWindow(QMainWindow):
         self.network.canvas.node_selected.connect(self._select_node)
         self.network.connections.toggled.connect(self._show_routes)
         self.network.flow.toggled.connect(self._update_animation)
+        self.network.traversal_requested.connect(self._start_traversal)
         network_area = QWidget()
         network_layout = QVBoxLayout(network_area)
         network_layout.setContentsMargins(0, 0, 0, 0)
@@ -479,6 +480,7 @@ class SewerWindow(QMainWindow):
         self._peak_index.clear()
         self._peak_timeline = None
         self.scenario.clear()
+        self.network.set_traversal_origin(None)
         self.network.canvas.set_network({}, [], (), ())
         self.network.set_peaks((), None)
         self.network_stats.setText("Sin datos cargados")
@@ -754,9 +756,13 @@ class SewerWindow(QMainWindow):
     def _select_node(self, node_id, *, reveal=False):
         self._select(None)
         self.selected_node = node_id
+        self.network.set_traversal_origin(node_id)
         self.network.canvas.select_node(node_id, reveal=reveal)
         self._show_node_inspector()
         self.side.setCurrentWidget(self.node_inspector)
+
+    def _start_traversal(self, algorithm: str, origin: str) -> None:
+        self._safe(lambda: self.network.show_traversal(self.app.traversal_order(algorithm, origin)))
 
     def _show_node_inspector(self):
         graph = self.app.graph

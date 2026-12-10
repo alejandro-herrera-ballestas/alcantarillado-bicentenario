@@ -16,7 +16,9 @@ from bicentenario.io.loader import load_and_validate
 from bicentenario.io.records import RawDataset, ScenarioRecord, ValidationReport
 from bicentenario.io.report_writer import write_csv_report, write_report
 from bicentenario.io.validators import SimulationParams, parse_positive_number
+from bicentenario.model.algorithms.bfs import bfs
 from bicentenario.model.algorithms.critical_pipes import critical_pipes
+from bicentenario.model.algorithms.dfs import dfs
 from bicentenario.model.algorithms.mass_balance import mass_balance
 from bicentenario.model.algorithms.max_flow import MaxFlowResult, max_flow
 from bicentenario.model.algorithms.scenario_comparison import (
@@ -150,6 +152,14 @@ class AppController:
     def pipe_connections(self, pipe_id: str) -> tuple[set[str], set[str]]:
         self._require_loaded()
         return connected_pipes(self.graph, pipe_id)
+
+    def traversal_order(self, algorithm: str, start: str) -> list[str]:
+        self._require_loaded()
+        if algorithm == "BFS":
+            return bfs(self.graph, start)
+        if algorithm == "DFS":
+            return dfs(self.graph, start)
+        raise InputValidationError(f"Algoritmo de recorrido desconocido: {algorithm}.")
 
     def find_node(self, text: str) -> str:
         self._require_loaded()

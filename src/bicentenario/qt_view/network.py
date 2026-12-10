@@ -12,7 +12,7 @@ from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPainterPath, QPen, Q
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QFrame, QGraphicsEllipseItem, QGraphicsPathItem, QGraphicsPolygonItem,
     QGraphicsScene, QGraphicsView,
-    QGridLayout, QHBoxLayout, QLabel, QToolTip, QVBoxLayout, QWidget,
+    QGridLayout, QHBoxLayout, QLabel, QLineEdit, QToolTip, QVBoxLayout, QWidget,
 )
 
 from bicentenario.model.algorithms.critical_pipes import CriticalPipe
@@ -89,6 +89,7 @@ class NetworkCanvas(QGraphicsView):
         self.setFrameShape(QFrame.Shape.NoFrame)
         self._pipes: dict[str, PipeDrawing] = {}
         self._nodes: dict[str, QPointF] = {}
+        self._traversal_rings: dict[str, QGraphicsEllipseItem] = {}
         self._node_selection = None
         self._colors: dict[str, str] = {}
         self._peaks: dict[str, tuple[CriticalPipe, float]] = {}
@@ -125,6 +126,7 @@ class NetworkCanvas(QGraphicsView):
         self.scene().clear()
         self._pipes.clear()
         self._nodes.clear()
+        self._traversal_rings.clear()
         self._node_selection = None
         self._colors.clear()
         self._peaks.clear()
@@ -180,6 +182,11 @@ class NetworkCanvas(QGraphicsView):
         for node, position in layout.items():
             xy = self._position(position)
             self._nodes[node] = xy
+            ring = self.scene().addEllipse(-19, -19, 38, 38)
+            ring.setPos(xy)
+            ring.setZValue(2)
+            ring.hide()
+            self._traversal_rings[node] = ring
             pen = QPen(QColor(palette.UPSTREAM), 1.7)
             if node in sinks:
                 circle = self.scene().addRect(-10, -10, 20, 20, pen, QColor(palette.CHARCOAL))
@@ -213,6 +220,15 @@ class NetworkCanvas(QGraphicsView):
             if reveal:
                 self._move_camera(center, max(self.transform().m11(), self.fit_scale * 1.65))
         self.overview_changed.emit()
+
+    def show_traversal(self, visited: list[str], current: str | None) -> None:
+        visited_ids = set(visited)
+        visited_pen = QPen(QColor(palette.PLOT_TRANSPORT), 2, Qt.PenStyle.DashLine)
+        current_pen = QPen(QColor(palette.PLOT_TRANSPORT), 4)
+        for node, ring in self._traversal_rings.items():
+            ring.setVisible(node in visited_ids)
+            if node in visited_ids:
+                ring.setPen(current_pen if node == current else visited_pen)
 
     def _paint_pipe(self, pipe_id, color):
         drawing = self._pipes[pipe_id]
@@ -579,6 +595,8 @@ class MiniMap(QGraphicsView):
 
 
 class NetworkPanel(Surface):
+    traversal_requested = Signal(str, str)
+
     def __init__(self):
         super().__init__()
         layout = QVBoxLayout(self)
@@ -618,6 +636,31 @@ class NetworkPanel(Surface):
         self.minimap_toggle.toggled.connect(self.minimap.setVisible)
         layout.addWidget(views, 1)
 
+        self.traversal_origin: str | None = None
+        self.traversal_order: list[str] = []
+        self.traversal_step = 0
+        traversal_controls = QHBoxLayout()
+        self.traversal_algorithm = QComboBox()
+        self.traversal_algorithm.setAccessibleName("Algoritmo de recorrido")
+        self.traversal_algorithm.addItems(["BFS", "DFS"])
+        self.traversal_algorithm.currentIndexChanged.connect(self.clear_traversal)
+        self.traversal_start = action("Iniciar", self._request_traversal)
+        self.traversal_previous = action("Anterior", lambda: self._move_traversal(-1))
+        self.traversal_next = action("Siguiente", lambda: self._move_traversal(1))
+        self.traversal_clear = action("Limpiar", self.clear_traversal)
+        self.traversal_status = QLabel()
+        traversal_controls.addWidget(QLabel("Recorrido"))
+        traversal_controls.addWidget(self.traversal_algorithm)
+        for button in (self.traversal_start, self.traversal_previous, self.traversal_next, self.traversal_clear):
+            traversal_controls.addWidget(button)
+        traversal_controls.addWidget(self.traversal_status, 1)
+        layout.addLayout(traversal_controls)
+        self.traversal_sequence = QLineEdit(readOnly=True)
+        self.traversal_sequence.setAccessibleName("Orden de visita")
+        self.traversal_sequence.setToolTip("En el mapa, el nodo actual tiene un anillo continuo y los visitados uno discontinuo.")
+        layout.addWidget(self.traversal_sequence)
+        self.clear_traversal()
+
         map_controls = QHBoxLayout()
         self.view_mode = QComboBox()
         self.view_mode.setAccessibleName("Vista del grafo")
@@ -644,6 +687,47 @@ class NetworkPanel(Surface):
         layout.addLayout(legend)
         self.highlight_source.hide()
         self.highlight_target.hide()
+
+    def _request_traversal(self) -> None:
+        if self.traversal_origin is not None:
+            self.traversal_requested.emit(self.traversal_algorithm.currentText(), self.traversal_origin)
+
+    def set_traversal_origin(self, node_id: str | None) -> None:
+        if node_id != self.traversal_origin:
+            self.traversal_origin = node_id
+            self.clear_traversal()
+
+    def show_traversal(self, order: list[str]) -> None:
+        self.traversal_order = order
+        self.traversal_step = 0
+        self._refresh_traversal()
+
+    def clear_traversal(self) -> None:
+        self.show_traversal([])
+
+    def _move_traversal(self, offset: int) -> None:
+        step = self.traversal_step + offset
+        if 0 <= step < len(self.traversal_order):
+            self.traversal_step = step
+            self._refresh_traversal()
+
+    def _refresh_traversal(self) -> None:
+        step = self.traversal_step
+        count = len(self.traversal_order)
+        visited = self.traversal_order[:step + 1]
+        self.canvas.show_traversal(visited, visited[-1] if visited else None)
+        self.traversal_sequence.setText(" → ".join(visited))
+        self.traversal_sequence.setVisible(bool(visited))
+        self.traversal_start.setEnabled(self.traversal_origin is not None)
+        self.traversal_previous.setEnabled(step > 0)
+        self.traversal_next.setEnabled(step + 1 < count)
+        self.traversal_clear.setEnabled(bool(visited))
+        status = "Selecciona un nodo de origen"
+        if self.traversal_origin is not None:
+            status = f"Origen {self.traversal_origin}"
+            if visited:
+                status += f" · Paso {step + 1} de {count}"
+        self.traversal_status.setText(status)
 
     def set_peaks(self, peaks, history):
         self.canvas.set_peaks(peaks, history)
